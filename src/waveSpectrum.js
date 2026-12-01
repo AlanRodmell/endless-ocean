@@ -11,3 +11,10 @@ export function mixedAmplitudes(wavelengths,peak,width,secondaryPeak,secondaryWi
  const a=groupAmplitudes(wavelengths,peak,width),b=groupAmplitudes(wavelengths,secondaryPeak,secondaryWidth);
  return a.map((v,i)=>Math.sqrt((1-share)*v*v+share*b[i]*b[i]));
 }
+
+// Dedicated local sea energy, blended by variance rather than amplitude.
+export function localSeaAmplitudes(wavelengths,peak,localShare){
+ const a=mixedAmplitudes(wavelengths,peak,0.62,Math.min(48,peak*0.5),0.65,0.38);
+ const b=groupAmplitudes(wavelengths,12,0.48);
+ return a.map((v,i)=>Math.sqrt((1-localShare)*v*v+localShare*b[i]*b[i]));
+}
