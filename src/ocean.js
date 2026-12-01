@@ -149,10 +149,11 @@ export function createOceanSystem() {
   // Wrapped phases passed to GPU (vec4/float array)
   const uPhase = new Float32Array(WAVE_COUNT);
   const bands=[createSpectralBand({n:64,length:240,peak:36,width:0.65,heading:0.5,seed:71}),createSpectralBand({n:64,length:960,peak:210,width:0.38,heading:1.25,seed:93})];
-  const spectralTextures=bands.map(b=>{const t=new THREE.DataTexture(b.data,b.n,b.n,THREE.RGBAFormat,THREE.FloatType);t.minFilter=t.magFilter=THREE.NearestFilter;t.generateMipmaps=false;t.needsUpdate=true;return t;});
+  const makeTexture=(b,field)=>{const t=new THREE.DataTexture(b[field],b.n,b.n,THREE.RGBAFormat,THREE.FloatType);t.minFilter=t.magFilter=THREE.NearestFilter;t.generateMipmaps=false;t.needsUpdate=true;return t;};
+  const spectralTextures=bands.flatMap(b=>['data','motion','derivatives'].map(field=>makeTexture(b,field)));
   let spectralEnabled=false,spectralTime=0;
   const spectralOffset=new THREE.Vector4();
-  const spectralA=new Float32Array(4),spectralB=new Float32Array(4);
+  const spectralA=new Float32Array(4),spectralB=new Float32Array(4),motionA=new Float32Array(4),motionB=new Float32Array(4),derivA=new Float32Array(4),derivB=new Float32Array(4);
   function setWaveModel(name){spectralEnabled=name==="fft";uniforms.uSpectral.value=spectralEnabled?1:0;}
 
 
@@ -171,7 +172,7 @@ export function createOceanSystem() {
     uChop: { value: 0.75 },
     uBig: { value: 0.55 },
     uW: { value: uW },
-    uSpectral:{value:0},uSpecA:{value:spectralTextures[0]},uSpecB:{value:spectralTextures[1]},uSpecOffset:{value:spectralOffset},
+    uSpectral:{value:0},uSpecA:{value:spectralTextures[0]},uSpecB:{value:spectralTextures[3]},uMotionA:{value:spectralTextures[1]},uMotionB:{value:spectralTextures[4]},uDerivA:{value:spectralTextures[2]},uDerivB:{value:spectralTextures[5]},uSpecChop:{value:0},uSpecOffset:{value:spectralOffset},
     uPhase: { value: uPhase },
     uOff: { value: new THREE.Vector2() }, // Snapped grid origin in local world space
     uOrigin: { value: new THREE.Vector2() }, // Floating-origin world accumulator for texture/noise continuity
@@ -209,7 +210,8 @@ uniform vec4 uW[${WAVE_COUNT}];
 uniform float uPhase[${WAVE_COUNT}];
 uniform vec2 uRot, uOff, uFocus;
 uniform float uSpectral;
-uniform sampler2D uSpecA,uSpecB;
+uniform sampler2D uSpecA,uSpecB,uMotionA,uMotionB,uDerivA,uDerivB;
+uniform float uSpecChop;
 uniform vec4 uSpecOffset;
 vec4 spectralSample(sampler2D tex,vec2 p,float L){
   vec2 q=fract(p/L)*64.0, i=floor(q),f=fract(q);
@@ -257,8 +259,12 @@ void main() {
 
   }else{
     vec4 a=spectralSample(uSpecA,p.xz+uSpecOffset.xy,240.0),b=spectralSample(uSpecB,p.xz+uSpecOffset.zw,960.0);
-    vec4 f=a+b;o.y=f.x;tx.y=f.z;tz.y=f.w;
-    J=length(f.zw)*0.85;trailJ=J*0.8;
+    vec4 f=a+b;
+    vec4 motion=spectralSample(uMotionA,p.xz+uSpecOffset.xy,240.0)+spectralSample(uMotionB,p.xz+uSpecOffset.zw,960.0);
+    vec4 d=(spectralSample(uDerivA,p.xz+uSpecOffset.xy,240.0)+spectralSample(uDerivB,p.xz+uSpecOffset.zw,960.0))*uSpecChop;
+    o.y=f.x;o.xz=motion.xy*uSpecChop;
+    tx=vec3(1.0+d.x,f.z,d.z);tz=vec3(d.y,f.w,1.0+d.w);
+    J=max(0.0,1.0-((1.0+d.x)*(1.0+d.w)-d.y*d.z));trailJ=J*0.8;
   }
   vec3 wp = p + o;
 
@@ -584,7 +590,7 @@ void main() {
     }
 
     spectralTime+=dtWave;
-    if(spectralEnabled){bands[0].update(spectralTime,amp);bands[1].update(spectralTime,big);for(const t of spectralTextures)t.needsUpdate=true;}
+    if(spectralEnabled){bands[0].update(spectralTime,amp);bands[1].update(spectralTime,big);uniforms.uSpecChop.value=Math.min(uniforms.uChop.value*1.8,0.72/Math.max(0.001,Math.SQRT2*(bands[0].maxGradient+bands[1].maxGradient)));for(const t of spectralTextures)t.needsUpdate=true;}
     // Near-field foam parcels persist after formation and follow local flow.
     if(quality!=="low"){
       for(const fp of uniforms.uFoamPatches.value){if(fp.w<=0)continue;const f=sampleWaveField(fp.x,fp.y,foamSample,1);fp.x+=(f.vx*0.45+uniforms.uWind.value.x*0.15)*dtWave;fp.y+=(f.vz*0.45+uniforms.uWind.value.y*0.15)*dtWave;fp.z+=dtWave*0.28;fp.w=Math.max(0,fp.w-dtWave*0.14);}
@@ -635,12 +641,21 @@ void main() {
 
   function sampleWaveField(x, z, out = _out, iterations = 3) {
     if(spectralEnabled){
-      bands[0].sample(x+spectralOffset.x,z+spectralOffset.y,spectralA);
-      bands[1].sample(x+spectralOffset.z,z+spectralOffset.w,spectralB);
-      const gx=spectralA[2]+spectralB[2],gz=spectralA[3]+spectralB[3],l=Math.hypot(gx,1,gz);
-      out.h=spectralA[0]+spectralB[0];out.vy=spectralA[1]+spectralB[1];out.nx=-gx/l;out.ny=1/l;out.nz=-gz/l;
-      // Approximate orbital flow from local gradients; height and vertical velocity are FFT-derived.
-      out.vx=-gx*4;out.vz=-gz*4;out.compression=Math.hypot(gx,gz)*0.85;return out;
+      const ch=uniforms.uSpecChop.value;let px=x,pz=z;
+      // Invert the horizontal map to find the actual surface under the world point.
+      for(let i=0;i<Math.max(3,iterations+2);i++){
+        bands[0].sample(px+spectralOffset.x,pz+spectralOffset.y,motionA,bands[0].motion);
+        bands[1].sample(px+spectralOffset.z,pz+spectralOffset.w,motionB,bands[1].motion);
+        px=x-ch*(motionA[0]+motionB[0]);pz=z-ch*(motionA[1]+motionB[1]);
+      }
+      for(const [band,ox,oz,field,mo,de] of [[bands[0],spectralOffset.x,spectralOffset.y,spectralA,motionA,derivA],[bands[1],spectralOffset.z,spectralOffset.w,spectralB,motionB,derivB]]){
+        band.sample(px+ox,pz+oz,field);band.sample(px+ox,pz+oz,mo,band.motion);band.sample(px+ox,pz+oz,de,band.derivatives);
+      }
+      const gx=spectralA[2]+spectralB[2],gz=spectralA[3]+spectralB[3];
+      const a=1+ch*(derivA[0]+derivB[0]),b=ch*(derivA[1]+derivB[1]),c=ch*(derivA[2]+derivB[2]),d=1+ch*(derivA[3]+derivB[3]);
+      const nx=gz*c-d*gx,ny=a*d-b*c,nz=b*gx-a*gz,l=Math.hypot(nx,ny,nz)||1;
+      out.h=spectralA[0]+spectralB[0];out.vy=spectralA[1]+spectralB[1];out.nx=nx/l;out.ny=ny/l;out.nz=nz/l;
+      out.vx=ch*(motionA[2]+motionB[2]);out.vz=ch*(motionA[3]+motionB[3]);out.compression=Math.max(0,1-ny);return out;
     }
     const ch = uniforms.uChop.value;
     const fx = uniforms.uFocus.value.x;
