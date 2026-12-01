@@ -155,7 +155,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
   let flickerT = 0;
   let bowRippleCooldown = 0;
   let sprayBudget=0,spindriftBudget=0,deckClock=0;
-  let frothClock=0;const frothSites=[...[-.34,-.10,.16,.36].flatMap(t=>[[-1,t],[1,t]]),[0,-.48],[0,.48]];
+  let frothClock=0;const frothSites=[...[-.43,-.32,-.19,-.04,.12,.26,.40].flatMap(t=>[[-1,t],[1,t]]),[0,-.51],[0,.51]];
   const frothSample={};
   const washPoint=new THREE.Vector3(),washSample={h:0,nx:0,ny:1,nz:0,vx:0,vy:0,vz:0,compression:0};
   const washSites=[[-2.55,3.0],[2.55,3.0],[-2.55,6.0],[2.55,6.0],[-2.25,9.4],[2.25,9.4]];
@@ -496,12 +496,12 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
         const pointVx=s.vx+s.vh*(cs*lz-sn*lx),pointVz=s.vz-s.vh*(sn*lz+cs*lx);
         const rvx=f.vx-pointVx,rvz=f.vz-pointVz;
         const incoming=-(rvx*nx+rvz*nz);
-        const contact=1-THREE.MathUtils.smoothstep(Math.abs(f.h-pointY),.65,2.5);
+        const contact=THREE.MathUtils.smoothstep(f.h-pointY,-1.65,-.85)*(1-THREE.MathUtils.smoothstep(f.h-pointY,1.8,3.8));
         const strength=hullFroth(incoming,Math.abs(f.vy-pointVy),contact);
         const spot=ocean.uniforms.uHullFroth.value[i];
-        spot.set(x+nx*.18,z+nz*.18,.65+strength*1.2,THREE.MathUtils.lerp(spot.w,strength,1-Math.exp(-elapsed*(strength>spot.w?9:3))));
-        if(strength>.12)ocean.spawnHullFoam(x+nx*.35,z+nz*.35,strength);
-        if(strength>.48&&Math.random()<strength*.6)emitSpray(x+nx*.25,f.h+.1,z+nz*.25,f.vx+nx*strength*1.8,.6+strength*2.2,f.vz+nz*strength*1.8,.45+strength*.35);
+        spot.set(x+nx*.22,z+nz*.22,1.05+strength*1.85,THREE.MathUtils.lerp(spot.w,strength,1-Math.exp(-elapsed*(strength>spot.w?13:2.5))));
+        if(strength>.06)ocean.spawnHullFoam(x+nx*.65,z+nz*.65,strength);
+        if(strength>.20){const count=Math.min(7,Math.floor(strength*7+Math.random()));for(let j=0;j<count;j++)emitSpray(x+nx*(.25+Math.random()*.45)+(Math.random()-.5)*.55,f.h+.12+Math.random()*.3,z+nz*(.25+Math.random()*.45)+(Math.random()-.5)*.55,f.vx+nx*(.8+strength*3.1),.8+Math.random()*strength*3.8,f.vz+nz*(.8+strength*3.1),.6+strength*.65);}
       }
     }
 
