@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {createOceanSystem} from './ocean.js';
-import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js?v=0.2.8';
-const VERSION='0.2.8';
+import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js?v=0.2.9';
+const VERSION='0.2.9';
 const $=id=>document.getElementById(id),canvas=$('c');
 $('version').textContent=' / v'+VERSION;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,stencil:true});
@@ -86,7 +86,7 @@ rockMat.onBeforeCompile=shader=>{
 
 const featureGeo=new THREE.ConeGeometry(1,7,6),featureMat=new THREE.MeshStandardMaterial({color:0x2b797e,emissive:0x0b4848,emissiveIntensity:.7});
 const habitatMeshes=new Map();
-function weatheredRock(){const g=new THREE.IcosahedronGeometry(1.6,3),p=g.attributes.position;for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i),f=1+.16*Math.sin(x*3.7+y*2.1)*Math.cos(z*4.2)+.09*Math.sin(z*8+x*5);p.setXYZ(i,x*f,y*f*.65,z*f*1.2);}g.computeVertexNormals();return g;}
+function weatheredRock(){const g=new THREE.SphereGeometry(1.6,32,20),p=g.attributes.position;for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i),f=1+.18*Math.sin(x*1.7+y*1.1)*Math.cos(z*2.2)+.035*Math.sin(z*5+x*3);p.setXYZ(i,x*f,y*f*.65,z*f*1.2);}g.computeVertexNormals();return g;}
 function kelpGeometry(){const p=[],idx=[];for(let blade=0;blade<7;blade++){const angle=blade*2.399,base=p.length/3;for(let j=0;j<=18;j++){const t=j/18,y=-2.5+t*(3.3+blade*.23),w=.24*Math.pow(Math.sin(Math.PI*t),.7),bend=t*t*(.55+blade*.07),cx=Math.cos(angle)*bend,cz=Math.sin(angle)*bend;for(const s of [-1,1])p.push(cx+s*w*Math.sin(angle),y,cz-s*w*Math.cos(angle)+.08*Math.sin(t*15+blade));if(j){const a=base+j*2;idx.push(a-2,a-1,a,a-1,a+1,a);}}}const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setIndex(idx);g.computeVertexNormals();return g;}
 const habitatAssets={
  kelp:[kelpGeometry(),new THREE.MeshStandardMaterial({color:0x526b28,roughness:.75,side:THREE.DoubleSide})],
@@ -109,7 +109,7 @@ habitatAssets.kelp[1].onBeforeCompile=shader=>{
  transformed.z+=h*h*.25*cos(phase*.8+position.y*.3);
  `);
 };
-const gravelGeo=new THREE.IcosahedronGeometry(1,1),gravelMat=new THREE.MeshStandardMaterial({color:0x77776b,roughness:.95});
+const gravelGeo=new THREE.SphereGeometry(1,10,7),gravelMat=new THREE.MeshStandardMaterial({color:0x77776b,roughness:.95});
 function addGravel(group,i,j){
  if(Math.hypot((i+.5)*size,(j+.5)*size)>420)return;
  const mesh=new THREE.InstancedMesh(gravelGeo,gravelMat,220),obj=new THREE.Object3D(),color=new THREE.Color();
@@ -117,11 +117,26 @@ function addGravel(group,i,j){
  obj.position.set(x,floorHeight(x,z,seed)+s*.15,z);obj.scale.set(s,s*.48,s*.8);obj.rotation.set(k*.7,k*2.4,k*.13);obj.updateMatrix();mesh.setMatrixAt(k,obj.matrix);color.setHSL(.09,.12,.28+.25*hash(k,j,seed+73));mesh.setColorAt(k,color);}
  group.add(mesh);
 }
+function grassGeometry(){const p=[],idx=[];for(let b=0;b<9;b++){const a=b*2.399,base=p.length/3;for(let j=0;j<=8;j++){const t=j/8,w=.045*(1-t),r=.3*t*t;for(const s of [-1,1])p.push(Math.cos(a)*r+s*w*Math.sin(a),t*(.35+.06*b),Math.sin(a)*r-s*w*Math.cos(a));if(j){const k=base+j*2;idx.push(k-2,k-1,k,k-1,k+1,k);}}}const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setIndex(idx);g.computeVertexNormals();return g;}
+const reefAssets=[
+ [grassGeometry(),new THREE.MeshStandardMaterial({color:0x526c36,side:THREE.DoubleSide,roughness:.9})],
+ [new THREE.SphereGeometry(.35,16,10),new THREE.MeshStandardMaterial({color:0xa77945,roughness:.94})],
+ [new THREE.TorusGeometry(.22,.09,8,16).rotateX(Math.PI/2),new THREE.MeshStandardMaterial({color:0xa46c61,roughness:.8})],
+ [habitatAssets.rock[0],habitatAssets.rock[1]]
+];
+function populateReef(group,i,j){
+ if(Math.abs(i)>1||Math.abs(j)>1)return;
+ const buckets=[[],[],[],[]],obj=new THREE.Object3D(),color=new THREE.Color();
+ for(let k=0;k<28;k++){const cx=(i+hash(i*97+k,j,seed+90))*size,cz=(j+hash(i,j*97+k,seed+91))*size;if(Math.hypot(cx,cz)>145)continue;
+ const type=Math.floor(hash(k+i*29,j,seed+92)*4),count=type===0?36:type===3?8:14;
+ for(let n=0;n<count;n++){const a=hash(k*41+n,i,seed+93)*6.283,r=6*Math.sqrt(hash(k*41+n,j,seed+94)),x=cx+Math.cos(a)*r,z=cz+Math.sin(a)*r,y=floorHeight(x,z,seed);if(y< -65)continue;buckets[type].push({x,y,z,s:.5+hash(k*41+n,i+j,seed+95)*1.3,a});}}
+ buckets.forEach((items,type)=>{if(!items.length)return;const [g,m]=reefAssets[type],mesh=new THREE.InstancedMesh(g,m,items.length);items.forEach((o,k)=>{obj.position.set(o.x,o.y+(type===1?.12*o.s:type===2?.08*o.s:0),o.z);obj.scale.set(o.s,o.s*(type===1?.65:1),o.s);obj.rotation.set(0,o.a,0);obj.updateMatrix();mesh.setMatrixAt(k,obj.matrix);color.setScalar(.65+.35*hash(k,i+j,seed+96));mesh.setColorAt(k,color);});group.add(mesh);});
+}
 function populateHabitat(key,i,j){
  const objects=habitatObjects(i,j,seed),group=new THREE.Group();
  for(const type of Object.keys(habitatAssets)){const items=objects.filter(o=>o.type===type);if(!items.length)continue;const [geo,mat]=habitatAssets[type],mesh=new THREE.InstancedMesh(geo,mat,items.length),obj=new THREE.Object3D();
  items.forEach((o,k)=>{obj.position.set(o.x,o.y+(type==='kelp'||type==='vent'?2.5*o.scale:.5),o.z);obj.scale.setScalar(o.scale);obj.rotation.set(0,k*2.4,type==='kelp'?.12:0);obj.updateMatrix();mesh.setMatrixAt(k,obj.matrix);});group.add(mesh);}
- addGravel(group,i,j);scene.add(group);habitatMeshes.set(key,group);
+ addGravel(group,i,j);populateReef(group,i,j);scene.add(group);habitatMeshes.set(key,group);
 }
 
 function stream(){const cx=Math.floor(pos.x/size),cz=Math.floor(pos.z/size);for(let i=cx-2;i<=cx+2;i++)for(let j=cz-2;j<=cz+2;j++){const key=i+':'+j;if(terrain.has(key))continue;
