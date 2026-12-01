@@ -44,9 +44,10 @@ export function atlas(seed,res=1024,originX=-128,originZ=-128,mode='mixed'){
  pixels.colour.data.set([190*s.sand+128*s.gravel+78*s.rock,169*s.sand+117*s.gravel+87*s.rock,125*s.sand+100*s.gravel+81*s.rock,255],k);
  }
  for(const k in ctx)ctx[k].putImageData(pixels[k],0,0);
- const objects=planObjects(seed,originX,originZ,mode);
- const overlay=canvas(),oc=overlay.getContext('2d');oc.drawImage(layers.colour,0,0);for(const o of objects){oc.fillStyle=o.type==='rock'?'#514c48':o.type==='kelp'?'#587c31':'#bfb197';oc.beginPath();oc.arc((o.x-originX)/SIZE*(res-1),(o.z-originZ)/SIZE*(res-1),Math.max(1,o.size/SIZE*res),0,Math.PI*2);oc.fill();}layers.objects=overlay;
- return {layers,field,res,originX,originZ,seed,objects,mode};
+ const formations=planFormations(seed,originX,originZ,mode);
+ const objects=planObjects(seed,originX,originZ,mode).filter(o=>!formations.some(f=>Math.hypot(o.x-f.x,o.z-f.z)<f.size*.34));
+ const overlay=canvas(),oc=overlay.getContext('2d');oc.drawImage(layers.colour,0,0);for(const o of objects){oc.fillStyle=o.type==='rock'?'#514c48':o.type==='kelp'?'#587c31':'#bfb197';oc.beginPath();oc.arc((o.x-originX)/SIZE*(res-1),(o.z-originZ)/SIZE*(res-1),Math.max(1,o.size/SIZE*res),0,Math.PI*2);oc.fill();}for(const f of formations){oc.save();oc.translate((f.x-originX)/SIZE*(res-1),(f.z-originZ)/SIZE*(res-1));oc.rotate(-f.angle);oc.fillStyle='#9b6745';oc.strokeStyle='#f3d5b1';oc.lineWidth=2;oc.fillRect(-f.size*.5/SIZE*res,-f.size*.24/SIZE*res,f.size/SIZE*res,f.size*.48/SIZE*res);oc.strokeRect(-f.size*.5/SIZE*res,-f.size*.24/SIZE*res,f.size/SIZE*res,f.size*.48/SIZE*res);oc.restore();}layers.objects=overlay;
+ return {layers,field,res,originX,originZ,seed,objects,formations,mode};
 }
 // Bake one map at a time to bound memory at high resolutions.
 const materials=[['Ground061','Ground095A','Ground054','Ground029'],['Ground009','Ground083','Ground106'],['Ground014','Ground079S','Ground049C']];
@@ -83,4 +84,19 @@ export function planObjects(seed,originX=-128,originZ=-128,mode='mixed'){
  const type=v<s.vegetation*.36?'kelp':v>.91&&s.rock>.35?'rock':v<.12&&s.gravel>.22?'pebble':null;
  if(type)out.push({x,z,type,size:type==='rock'?.45+2.4*hash(gx,gz,seed+93)**3:type==='kelp'?.6+hash(gx,gz,seed+94)*1.1:.06+hash(gx,gz,seed+95)*.23,angle:hash(gx,gz,seed+96)*Math.PI*2});
  }return out;
+}
+
+export function planFormations(seed,originX=-128,originZ=-128,mode='mixed'){
+ const out=[],cell=48;
+ if(mode==='plain')return out;
+ const ids=mode==='canyon'||mode==='escarpment'?['rock_face_01','coastal_cliff_01','coastal_cliff_02','namaqualand_cliff_02']:mode==='shelf'?['coast_line_01','coast_line_02','coast_land_rocks_02']:['coast_rocks_02','coast_rocks_03','sand_rocks_small_01','namaqualand_cliff_01','coast_land_rocks_03','coast_land_rocks_04'];
+ for(let gz=Math.floor(originZ/cell);gz<=Math.floor((originZ+SIZE)/cell);gz++)for(let gx=Math.floor(originX/cell);gx<=Math.floor((originX+SIZE)/cell);gx++){
+ const x=(gx+.2+.6*hash(gx,gz,seed+181))*cell,z=(gz+.2+.6*hash(gx,gz,seed+182))*cell;
+ if(x<originX+14||x>originX+SIZE-14||z<originZ+14||z>originZ+SIZE-14)continue;
+ const s=terrainSample(x,z,seed,mode);if(s.rock<.38||hash(gx,gz,seed+183)>.48)continue;
+ const dx=terrainSample(x+3,z,seed,mode).height-terrainSample(x-3,z,seed,mode).height,dz=terrainSample(x,z+3,seed,mode).height-terrainSample(x,z-3,seed,mode).height;
+ const angle=Math.atan2(dx,dz)+Math.PI/2;
+ out.push({x,z,size:12+hash(gx,gz,seed+184)*14,angle,id:ids[Math.floor(hash(gx,gz,seed+185)*ids.length)]});
+ }
+ return out.slice(0,12);
 }
