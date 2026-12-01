@@ -2,12 +2,21 @@ import * as THREE from "three";
 
 // ---- Shared Gerstner wave spectrum ----
 export const WIND_ANGLE = 0.5;
-const WAVELENGTHS = [62, 41, 27, 18, 13, 10, 8, 6.5, 180, 310];
-const DIR_OFFSETS = [0, 0.35, -0.4, 0.7, -0.7, 0.2, 1, -1, 0.15, -0.25];
+// Directional, discrete deep-water spectrum: local wind sea and independent swell.
+const WIND_WAVES = 18;
+const WAVELENGTHS = [5,7,9,12,15,19,24,30,38,48,61,76,95,120,150,44,67,105,120,155,190,235,290,360];
+const DIR_OFFSETS = [-1.1,0.85,-0.65,0.45,-0.3,0.15,0,-0.42,0.55,-0.16,0.28,-0.8,0.7,-0.25,0.35,1.15,-1.2,0.95,0.9,0.72,0.55,0.85,1.1,0.6];
 const TWO_PI = Math.PI * 2;
 const GRAVITY = 9.81;
-
 export const WAVE_COUNT = WAVELENGTHS.length;
+// Discrete energy weights inspired by a peaked deep-water spectrum, normalized
+// so each group has Hs = 4 sqrt(sum(a^2/2)). Not an FFT or full JONSWAP model.
+function groupAmplitudes(start,end,peak,width){
+  const weights=WAVELENGTHS.slice(start,end).map(L=>Math.exp(-0.5*(Math.log(L/peak)/width)**2));
+  const norm=Math.sqrt(8*weights.reduce((s,w)=>s+w,0));
+  return weights.map(w=>Math.sqrt(w)/norm);
+}
+const BASE_AMPLITUDES=[...groupAmplitudes(0,WIND_WAVES,42,0.75),...groupAmplitudes(WIND_WAVES,WAVE_COUNT,210,0.42)];
 
 function smoothstep(e0, e1, x) {
   const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
@@ -105,7 +114,7 @@ export function createOceanSystem() {
       Math.cos(a),
       Math.sin(a),
       TWO_PI / L,
-      L * (i < 8 ? 0.015 : 0.017),
+      BASE_AMPLITUDES[i],
     );
   });
 
@@ -124,7 +133,7 @@ export function createOceanSystem() {
       dz: uW[i].y,
       amp: 0,
       phase: ((i * 2.399963229728653 + 0.7) % TWO_PI),
-      isBig: i >= 8,
+      isBig: i >= WIND_WAVES,
     };
   });
 
@@ -195,7 +204,7 @@ float hullHalfBeam(float t) {
 void main() {
   vec3 p = position + vec3(uOff.x, 0.0, uOff.y);
   vec3 o = vec3(0.0);
-  vec3 n = vec3(0.0, 1.0, 0.0);
+  vec3 tx = vec3(1.0,0.0,0.0), tz = vec3(0.0,0.0,1.0);
   float J = 0.0;
   float trailJ = 0.0;
   float dist = length(p.xz - uFocus);
@@ -204,14 +213,14 @@ void main() {
     vec4 w = uW[i];
     vec2 d = vec2(uRot.x * w.x - uRot.y * w.y, uRot.y * w.x + uRot.x * w.y);
     float L = 6.2831853 / w.z;
-    float a = w.w * (i < 8 ? uAmp : uBig) * (1.0 - smoothstep(L * 6.0, L * 14.0, dist));
+    float a = w.w * (i < ${WIND_WAVES} ? uAmp : uBig) * (1.0 - smoothstep(L * 6.0, L * 14.0, dist));
     float ka = w.z * a;
     float f = w.z * dot(d, p.xz) - uPhase[i];
     float s = sin(f), c = cos(f);
     o.xz += d * uChop * a * c;
     o.y += a * s;
-    n.xz -= d * ka * c;
-    n.y -= uChop * ka * s;
+    tx += vec3(-uChop*ka*s*d.x*d.x,ka*c*d.x,-uChop*ka*s*d.x*d.y);
+    tz += vec3(-uChop*ka*s*d.x*d.y,ka*c*d.y,-uChop*ka*s*d.y*d.y);
     J += uChop * ka * s;
     // Slightly lagged phase behind crest for lingering whitecap foam
     trailJ += uChop * ka * sin(f + 0.65);
@@ -236,7 +245,7 @@ void main() {
     }
   }
 
-  vN = normalize(n);
+  vN = normalize(cross(tz,tx));
   vWorld = wp;
   vH = o.y;
   vJ = J;
@@ -300,7 +309,7 @@ void main() {
     float ph = fract(uTime * 0.9 + h0 * 7.0);
     vec2 dv = f - (vec2(hash(id + 1.3), hash(id + 2.7)) - 0.5) * 0.5;
     float r = length(dv);
-    float ring = smoothstep(0.07, 0.0, abs(r - ph * 0.45)) * (1.0 - ph) * step(h0, uRain);
+    float ring = (1.0-smoothstep(0.0, 0.07, abs(r - ph * 0.45))) * (1.0 - ph) * step(h0, uRain);
     N = normalize(N + vec3(dv.x, 0.0, dv.y) / max(r, 0.02) * ring * 0.6 * fade);
   }
 
@@ -311,7 +320,7 @@ void main() {
       vec2 dv = vWorld.xz - rp.xy;
       float r = length(dv);
       float rad = mix(0.25, rp.z, rp.w);
-      float ring = smoothstep(0.28, 0.0, abs(r - rad)) * (1.0 - rp.w);
+      float ring = (1.0-smoothstep(0.0, 0.28, abs(r - rad))) * (1.0 - rp.w);
       N = normalize(N + vec3(dv.x, 0.0, dv.y) / max(r, 0.05) * ring * 0.45);
     }
   }
@@ -358,12 +367,11 @@ void main() {
   }
 
   // Whitecap foam + lingering trailing foam
-  float zScale = 0.2 * uAmp * uChop + 0.08 * uBig * uChop + 0.001;
-  float z = vJ / zScale;
-  float zTrail = vTrailJ / zScale;
+  float z = vJ;
+  float zTrail = vTrailJ;
   float fn = noise(p * 1.3 + vec2(3.0, uTime * 0.08)) * 0.6 + noise(p * 3.1 - uTime * 0.16) * 0.4;
-  float crestFoam = smoothstep(1.05, 1.85, z + (fn - 0.5) * 1.1);
-  float trailFoam = smoothstep(1.25, 2.2, zTrail + (fn - 0.5) * 1.3) * 0.42;
+  float crestFoam = smoothstep(0.22, 0.52, z + (fn - 0.5) * 0.08);
+  float trailFoam = smoothstep(0.26, 0.56, zTrail + (fn - 0.5) * 0.08) * 0.42;
   float foam = max(crestFoam, trailFoam) * (1.0 - smoothstep(220.0, 580.0, dist) * 0.55);
   vec3 foamCol = vec3(0.88, 0.93, 0.96) * (0.06 + 0.85 * dy * (0.5 + 0.5 * max(L.y, 0.0)));
   col = mix(col, foamCol, foam * 0.9);
@@ -379,7 +387,7 @@ void main() {
       if (w.z > 0.01) {
         float dd = length(vWorld.xz - w.xy);
         float rad = 1.0 + (1.0 - w.z) * 3.8;
-        bfoam = max(bfoam, smoothstep(rad, rad * 0.42, dd) * w.z * (0.35 + 0.65 * fn) * 0.88);
+        bfoam = max(bfoam, (1.0-smoothstep(rad * 0.42, rad, dd)) * w.z * (0.35 + 0.65 * fn) * 0.88);
       }
     }
   }
@@ -398,21 +406,21 @@ void main() {
 
   // ---- Snapped non-uniform ocean mesh ----
   const R = 700;
-  const SEG = 280;
+  const SEG = 300;
   const geo = new THREE.PlaneGeometry(2, 2, SEG, SEG).rotateX(-Math.PI / 2);
   const pa = geo.attributes.position;
   for (let i = 0; i < pa.count; i++) {
     const u = pa.getX(i);
     const v = pa.getZ(i);
-    pa.setX(i, R * (0.28 * u + 0.72 * u * Math.abs(u)));
-    pa.setZ(i, R * (0.28 * v + 0.72 * v * Math.abs(v)));
+    pa.setX(i, R * (0.16 * u + 0.84 * u * Math.abs(u)));
+    pa.setZ(i, R * (0.16 * v + 0.84 * v * Math.abs(v)));
   }
   const mesh = new THREE.Mesh(geo, waterMat);
   mesh.frustumCulled = false;
   mesh.renderOrder = 2;
 
   // Grid snap quantum (~cell spacing near center: 2 * 0.28 * 700 / 280 = 1.4m)
-  const GRID_SNAP = (2 * 0.28 * R) / SEG;
+  const GRID_SNAP = (2 * 0.16 * R) / SEG;
 
   // ---- Sky Dome ----
   const skyMat = new THREE.ShaderMaterial({
@@ -575,10 +583,8 @@ void main() {
       pz = z - oz;
     }
 
+    let txX=1,txY=0,txZ=0,tzX=0,tzY=0,tzZ=1;
     let h = 0,
-      nx = 0,
-      ny = 1,
-      nz = 0,
       vx = 0,
       vy = 0,
       vz = 0;
@@ -592,14 +598,14 @@ void main() {
       const s = Math.sin(f);
       const c = Math.cos(f);
       h += a * s;
-      nx -= w.dx * ka * c;
-      ny -= ch * ka * s;
-      nz -= w.dz * ka * c;
+      txX-=ch*ka*s*w.dx*w.dx;txY+=ka*c*w.dx;txZ-=ch*ka*s*w.dx*w.dz;
+      tzX-=ch*ka*s*w.dx*w.dz;tzY+=ka*c*w.dz;tzZ-=ch*ka*s*w.dz*w.dz;
       vx += w.dx * ch * a * w.omega * s;
       vy -= a * w.omega * c;
       vz += w.dz * ch * a * w.omega * s;
     }
 
+    const nx=tzY*txZ-tzZ*txY,ny=tzZ*txX-tzX*txZ,nz=tzX*txY-tzY*txX;
     const nLen = Math.hypot(nx, ny, nz) || 1;
     out.h = h;
     out.nx = nx / nLen;
@@ -611,6 +617,10 @@ void main() {
     return out;
   }
 
+  function limitChop(requested,windHs,swellHs){
+    let steep=0;for(const w of waves)steep+=w.k*w.baseAmp*(w.isBig?swellHs:windHs);
+    return Math.min(requested,0.78/Math.max(steep,0.001));
+  }
   function getWaveHeight(x, z) {
     return sampleWaveField(x, z, _out, 2).h;
   }
@@ -626,5 +636,6 @@ void main() {
     spawnRipple,
     sampleWaveField,
     getWaveHeight,
+    limitChop,
   };
 }

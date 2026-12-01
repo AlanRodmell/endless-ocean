@@ -232,6 +232,11 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
     const windX = ocean.uniforms.uWind.value.x * windStrength;
     const windZ = ocean.uniforms.uWind.value.y * windStrength;
 
+    // Reduced-order hydrostatics: normalized distributed displacement forces.
+    // Added-mass/inertia parameters are approximate, pending hull calibration.
+    const draft=systems.bilge==="flooded"?1.85:systems.bilge==="patched"?1.55:1.4;
+    const inertiaPitch=BOAT_DIMS.L**2/12*1.35;
+    const inertiaRoll=BOAT_DIMS.B**2/12*2.8;
     let frameSlam = 0;
 
     for (let stepIdx = 0; stepIdx < steps; stepIdx++) {
@@ -252,9 +257,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
         nXSum = 0,
         nYSum = 0,
         nZSum = 0;
-      let pitchSlopeSum = 0,
-        rollSlopeSum = 0,
-        yawTorqueSum = 0;
+      let forceY=0,pitchMoment=0,rollMoment=0,yawTorqueSum=0;
 
       for (let i = 0; i < SAMPLE_PTS.length; i++) {
         const [lx, lz] = SAMPLE_PTS[i];
@@ -275,8 +278,14 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
         nYSum += wf.ny;
         nZSum += wf.nz;
 
-        pitchSlopeSum += wf.h * (-lz / L);
-        rollSlopeSum += wf.h * (lx / B);
+        const pointY=s.y-Math.sin(s.pitch)*lz+Math.sin(s.roll)*lx;
+        const pointVy=s.vy-Math.cos(s.pitch)*s.vp*lz+Math.cos(s.roll)*s.vr*lx;
+        const depth=draft+draftOffset+wf.h-pointY;
+        const ratio=Math.max(0,Math.min(2.6,depth/draft));
+        const buoyancy=9.81*ratio;
+        const damping=ratio>0?Math.max(-buoyancy,Math.min(12,(wf.vy-pointVy)*2.0*Math.min(1,ratio))):0;
+        const force=(buoyancy+damping)/SAMPLE_PTS.length;
+        forceY+=force;pitchMoment-=lz*force;rollMoment+=lx*force;
 
         const localSway = wf.vx * rx + wf.vz * rz;
         yawTorqueSum += localSway * (-lz / L);
@@ -293,43 +302,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
       const wny = nYSum / wnLen;
       const wnz = nZSum / wnLen;
 
-      const targetPitch = Math.max(
-        -0.48,
-        Math.min(
-          0.48,
-          Math.atan2(wnx * fx + wnz * fz, wny) +
-            pitchSlopeSum * invN * 0.55 +
-            s.spd * 0.008,
-        ),
-      );
-      const targetRoll = Math.max(
-        -0.58,
-        Math.min(
-          0.58,
-          -Math.atan2(wnx * rx + wnz * rz, wny) +
-            rollSlopeSum * invN * 0.65 +
-            listBias,
-        ),
-      );
-
-      // Natural crest -> drop -> splashdown buoyancy:
-      // Follow mean wave elevation with gentle crest bias so the vessel heaves and plunges naturally
-      const eqY = meanWaveH + draftOffset + Math.max(0, hMax - meanWaveH - 0.9) * 0.35;
-      const submerge = eqY - s.y; // > 0 when pushed into water, < 0 when cresting above water
-
-      let ay;
-      if (submerge >= 0) {
-        // Progressive nonlinear displacement buoyancy catches plunges with a weighty rebound
-        const wnUp = 2.35;
-        const zetaUp = 0.52; // underdamped for natural bounce & settle
-        ay =
-          wnUp * wnUp * (submerge + 0.35 * submerge * submerge) -
-          2 * zetaUp * wnUp * (s.vy - meanFlowVy * 0.72);
-      } else {
-        // Above equilibrium (cresting): gravity pulls hull down into the trough for a real splashdown
-        ay = -6.8 + submerge * 1.4 - (s.vy - meanFlowVy * 0.3) * 0.9;
-      }
-
+      const ay=forceY-9.81;
       // Track bow height & downward impact velocity for authentic bow splashdowns
       const bowY = s.y + Math.sin(s.pitch) * (L * 0.42);
       const bowVy = s.vy + Math.cos(s.pitch) * s.vp * (L * 0.42);
@@ -345,17 +318,8 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
         if (bowClearance < 0.05) wasBowAirborne = false;
       }
 
-      // Underdamped, weighty pitch & roll inertia (eliminates stiff "on rails" feel)
-      const wnP = 1.65,
-        zetaP = 0.48;
-      const ap = wnP * wnP * (targetPitch - s.pitch) - 2 * zetaP * wnP * s.vp;
-
-      const wnR = 1.25,
-        zetaR = 0.42;
-      const ar =
-        wnR * wnR * (targetRoll - s.roll) -
-        2 * zetaR * wnR * s.vr -
-        s.vh * Math.abs(s.spd) * 0.03;
+      const ap=pitchMoment/inertiaPitch-s.vp*0.3;
+      const ar=rollMoment/inertiaRoll-s.vr*0.5+listBias*0.9-s.vh*Math.abs(s.spd)*0.03;
 
       s.vy += ay * hdt;
       s.vp += ap * hdt;
@@ -402,29 +366,25 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
       s.z += s.vz * hdt;
       s.h += s.vh * hdt;
       s.y += s.vy * hdt;
-      // Generous safety floor keeps the deck from sinking while still allowing heavy plunges
-      const minSurfaceY = meanWaveH - 0.55;
-      if (s.y < minSurfaceY) {
-        s.y = minSurfaceY;
-        if (s.vy < -1.5) s.vy *= 0.4;
-      }
+      // Emergency numerical guard only, well below the normal displacement range.
+      if(s.y<meanWaveH-6){s.y=meanWaveH-6;s.vy=Math.max(0,s.vy);}
       s.pitch += s.vp * hdt;
       s.roll += s.vr * hdt;
 
-      if (s.pitch > 0.5) {
-        s.pitch = 0.5;
+      if (s.pitch > 0.85) {
+        s.pitch = 0.85;
         if (s.vp > 0) s.vp = 0;
       }
-      if (s.pitch < -0.5) {
-        s.pitch = -0.5;
+      if (s.pitch < -0.85) {
+        s.pitch = -0.85;
         if (s.vp < 0) s.vp = 0;
       }
-      if (s.roll > 0.58) {
-        s.roll = 0.58;
+      if (s.roll > 1.05) {
+        s.roll = 1.05;
         if (s.vr > 0) s.vr = 0;
       }
-      if (s.roll < -0.58) {
-        s.roll = -0.58;
+      if (s.roll < -1.05) {
+        s.roll = -1.05;
         if (s.vr < 0) s.vr = 0;
       }
     }

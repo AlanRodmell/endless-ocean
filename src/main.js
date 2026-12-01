@@ -127,13 +127,13 @@ const WEATHER = {
   sunny: [0.14, 0.0, 0.0, 0.95, 0.9, 0.0],
   cloudy: [0.68, 0.06, 0.0, 1.1, 1.0, 0.25],
   rain: [0.9, 0.24, 0.72, 1.25, 1.1, 0.65],
-  storm: [1.0, 0.36, 1.0, 1.5, 1.15, 1.9],
+  storm: [1.0, 0.36, 1.0, 2.3, 1.15, 4.0],
   fog: [0.55, 0.85, 0.0, 0.75, 0.6, 0.0],
 };
 
-let baseAmp = 0.65;
+let baseAmp = 1.6;
 let baseChop = 0.75;
-let baseBig = 0.55;
+let baseBig = 1.8;
 let vari = 0.5;
 let windSpeed = 1.0;
 let cycSpd = 0.05;
@@ -241,10 +241,13 @@ $("sun").oninput = (e) => {
   setHour(+e.target.value);
   envDirtyTimer = 0;
 };
-$("wx").onchange = (e) => {
-  wxTgt = WEATHER[e.target.value];
-  envDirtyTimer = 0;
-};
+let naturalWeather=false,weatherClock=0;
+const weatherSequence=["sunny","cloudy","rain","storm","rain","cloudy","fog","sunny"];
+let weatherIndex=1;
+$("wx").onchange = (e) => {naturalWeather=e.target.value==="auto";weatherClock=0;wxTgt=naturalWeather?WEATHER[weatherSequence[weatherIndex]]:WEATHER[e.target.value];envDirtyTimer=0;};
+const seaPresets={calm:[0.3,0.65,0.6,"sunny",0.5],moderate:[1.6,0.8,1.8,"cloudy",1],rough:[3.5,0.9,3.6,"rain",1.4],storm:[4.5,1,5.5,"storm",2]};
+$("seaPreset").onchange=e=>{const p=seaPresets[e.target.value];if(!p)return;[baseAmp,baseChop,baseBig]=p;windSpeed=p[4];naturalWeather=false;wxTgt=WEATHER[p[3]];$("wx").value=p[3];$("amp").value=baseAmp;$("chop").value=baseChop;$("big").value=baseBig;$("spd").value=windSpeed;};
+let seaAmp=baseAmp*WEATHER.cloudy[3],seaSwell=baseBig+WEATHER.cloudy[5],seaChop=baseChop;
 
 // ---- Resize ----
 function resize() {
@@ -271,6 +274,7 @@ function frame(now) {
     $("sun").value = hour.toFixed(1);
   }
 
+  if(naturalWeather&&(weatherClock+=dt)>95){weatherClock=0;weatherIndex=(weatherIndex+1)%weatherSequence.length;wxTgt=WEATHER[weatherSequence[weatherIndex]];}
   for (let i = 0; i < 6; i++) { const rate=i<3?0.35:(wxTgt[i]>wxNow[i]?0.055:0.018); wxNow[i]+=(wxTgt[i]-wxNow[i])*(1-Math.exp(-dt*rate)); }
   ocean.uniforms.uCloud.value = wxNow[0];
   ocean.uniforms.uFogK.value = wxNow[1];
@@ -302,20 +306,14 @@ function frame(now) {
     3;
 
   ocean.uniforms.uRot.value.set(1, 0); // fixed wave headings preserve phase continuity
-  ocean.uniforms.uAmp.value = Math.max(
-    0.15,
-    baseAmp * wxNow[3] * (1 + wob(0.09, 0.047, 0.131, 1.3) * 0.45 * vari),
-  );
-  ocean.uniforms.uChop.value = Math.min(
-    1,
-    Math.max(
-      0,
-      baseChop * wxNow[4] + wob(0.061, 0.107, 0.029, 2.1) * 0.3 * vari,
-    ),
-  );
-  ocean.uniforms.uBig.value =
-    (baseBig + wxNow[5]) *
-    Math.max(0, 1 + wob(0.077, 0.039, 0.113, 3.4) * 0.55 * vari);
+  const targetAmp=Math.max(0.05,baseAmp*wxNow[3]*(1+wob(0.09,0.047,0.131,1.3)*0.15*vari));
+  const targetSwell=Math.max(0,baseBig+wxNow[5]);
+  seaAmp+=(targetAmp-seaAmp)*(1-Math.exp(-dt*0.12));
+  seaSwell+=(targetSwell-seaSwell)*(1-Math.exp(-dt*0.06));
+  seaChop+=(baseChop*wxNow[4]-seaChop)*(1-Math.exp(-dt*0.2));
+  ocean.uniforms.uAmp.value=seaAmp;
+  ocean.uniforms.uBig.value=seaSwell;
+  ocean.uniforms.uChop.value=ocean.limitChop(Math.min(1,Math.max(0,seaChop)),seaAmp,seaSwell);
 
   // Floating origin rebase when boat drifts > 400m from local origin
   if (Math.hypot(boat.state.x, boat.state.z) > 400) {
@@ -408,7 +406,7 @@ function frame(now) {
       `${modeTag} · ${kts.toFixed(1)} kn · pitch ${(boat.state.pitch * 57.3).toFixed(1)}° · roll ${(boat.state.roll * 57.3).toFixed(1)}°`;
     const wx = Math.round(boat.state.worldX + boat.state.x);
     const wz = Math.round(boat.state.worldZ + boat.state.z);
-    $("pos").textContent = `pos ${wx} m, ${wz} m · alt ${boat.state.y.toFixed(1)} m`;
+    $("pos").textContent = `Estimated Hs ${Math.hypot(seaAmp,seaSwell).toFixed(1)} m · drift ${wx} m, ${wz} m`;
   }
   if (cnt === 45) {
     const avg = acc / cnt;
