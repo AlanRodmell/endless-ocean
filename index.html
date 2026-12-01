@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <title>Endless Ocean — Hybrid Seas v0.9.9</title>
+    <title>Endless Ocean — Hybrid Seas v0.10.0</title>
     <style>
       :root {
         box-sizing: border-box;
@@ -189,7 +189,7 @@
       #workshop aside{grid-column:1;overflow:auto;align-self:start;max-height:100%;font-size:13px;min-height:0;}
       #workshop label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0;}
       #workshop input[type=range]{width:120px;accent-color:var(--accent);}
-      #workshop select{max-width:150px;}#workshop button{min-height:34px;}
+      #workshop input[type=number]{width:85px;background:#142736;color:var(--ink);border:1px solid var(--panel-border);border-radius:5px;padding:6px;}#workshop select{max-width:150px;}#workshop button{min-height:34px;}
       #workshop footer{grid-column:1/-1;display:flex;gap:20px;flex-wrap:wrap;font-size:12px;}
       #workshop footer strong{display:block;font-size:23px;font-variant-numeric:tabular-nums;}
       #workshop .note{font-size:11px;color:var(--muted);line-height:1.5;}
@@ -212,7 +212,7 @@
 
     <div id="ui">
       <div class="panel-header">
-        <span class="title">Endless Ocean <small>v0.9.9</small></span>
+        <span class="title">Endless Ocean <small>v0.10.0</small></span>
         <div class="header-actions">
           <button id="audioBtn" title="Toggle ocean audio">
             Audio: Off
@@ -376,7 +376,7 @@
 
     <section id="workshop" hidden aria-label="Ocean Workshop">
       <header><div><h1>Ocean Workshop</h1><div class="note">Controlled sea-state calibration · Hybrid Seas</div></div><button id="closeWorkshop">Return to ocean</button></header>
-      <aside><h2>Wave calibration</h2><div id="workshopWaveControls"></div><p class="note">Direct significant wave height inputs in metres. Weather amplification is disabled in the workshop.</p><h2>View</h2><div class="viewbar"><button data-workshop-view="overview" class="active">Overview</button><button data-workshop-view="side">Side</button><button data-workshop-view="water">Waterline</button></div><label>Show metre gauge <input type="checkbox" id="workshopGauge" checked/></label><label>Pause wave motion <input type="checkbox" id="workshopPause"/></label><button id="resetCalibration">Reset wave phases</button><h2>Atmosphere</h2><div id="workshopAtmosphere"></div><p class="note">White ticks: 1 m. Orange ticks: 5 m. Green: mean water level. Reset repeats the same starting wave phases. Changes to controls carry back to the ocean.</p></aside>
+      <aside><h2>Wave laboratory</h2><label>Experiment <select id="labMode"><option value="baseline">Original Hybrid</option><option value="single">Single wave</option><option value="pair">Two interacting waves</option><option value="swell">Directional swell</option><option value="wind">Wind sea</option><option value="combined">Combined sea</option><option value="storm">Storm experiment</option></select></label><div id="labControls" hidden><label>Wavelength (m) <input id="labLength" type="number" min="10" max="250" step="5" value="60"/></label><label>Amplitude (m) <input id="labAmplitude" type="number" min="0.1" max="12" step=".1" value="3"/></label><label>Steepness budget <input id="labSteepness" type="number" min="0" max=".85" step=".05" value=".65"/></label><label>Direction (°) <input id="labDirection" type="number" min="0" max="360" step="5" value="0"/></label></div><p id="labReadout" class="note">Original directional spectrum</p><h2>Wave calibration</h2><div id="workshopWaveControls"></div><p class="note">Direct significant wave height inputs in metres. Weather amplification is disabled in the workshop.</p><h2>View</h2><div class="viewbar"><button data-workshop-view="overview" class="active">Overview</button><button data-workshop-view="side">Side</button><button data-workshop-view="water">Waterline</button></div><label>Show metre gauge <input type="checkbox" id="workshopGauge" checked/></label><label>Pause wave motion <input type="checkbox" id="workshopPause"/></label><button id="resetCalibration">Reset wave phases</button><h2>Atmosphere</h2><div id="workshopAtmosphere"></div><p class="note">White ticks: 1 m. Orange ticks: 5 m. Green: mean water level. Reset repeats the same starting wave phases. Changes to controls carry back to the ocean.</p></aside>
       <footer aria-live="off"><div><span class="note">Configured Hs</span><strong id="workshopTarget">—</strong></div><div><span class="note">Sampled Hs</span><strong id="workshopHs">—</strong></div><div><span class="note">Surface range</span><strong id="workshopRange">—</strong></div><div><span class="note">Session max range</span><strong id="workshopMax">—</strong></div><div><span class="note">Elapsed</span><strong id="workshopTime">0 s</strong></div></footer>
     </section>
     <button id="restoreUi" hidden>Show controls</button>

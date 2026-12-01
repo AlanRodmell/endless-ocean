@@ -1,0 +1,5 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {waveProperties,makeLabWaves,particleDisplacement} from '../src/waveLab.js';
+test('deep water dispersion',()=>{const p=waveProperties(100);assert.ok(Math.abs(p.period-8.003)<.01);assert.equal(p.groupSpeed,p.speed/2);});
+test('single wave height and closed particle orbit',()=>{const w=makeLabWaves({length:60,amplitude:3});const a=particleDisplacement(w,0,0,0),b=particleDisplacement(w,0,0,w[0].period);assert.ok(Math.abs(a.dx-b.dx)<1e-10);assert.ok(Math.abs(a.y-b.y)<1e-10);assert.ok(Math.abs(particleDisplacement(w,0,0,w[0].period/4).y+3)<1e-10);});
+test('steepness remains bounded for each experiment',()=>{for(const mode of ['single','pair','swell','wind','combined','storm']){const w=makeLabWaves({mode,length:10,amplitude:12,steepness:.85});assert.ok(w.reduce((s,v)=>s+v.S,0)<=.850000001);assert.ok(w.every(v=>v.Q>=0&&v.Q<=1.00000001));}});
+test('orbital motion decays with depth',()=>{const w=makeLabWaves({length:60,amplitude:3});const a=particleDisplacement(w,0,0,0),b=particleDisplacement(w,0,0,0,60);assert.ok(Math.abs(b.dx/a.dx-Math.exp(-2*Math.PI))<1e-12);});

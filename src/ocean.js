@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import {createSpectralBand} from "./spectral.js";
 import {groupAmplitudes,surfaceStatistics} from "./waveSpectrum.js";
+import {makeLabWaves} from "./waveLab.js";
 
 // ---- Shared Gerstner wave spectrum ----
 export const WIND_ANGLE = 0.5;
@@ -144,7 +145,10 @@ export function createOceanSystem() {
   });
 
   // Wrapped phases passed to GPU (vec4/float array)
-  const uPhase = new Float32Array(WAVE_COUNT);
+  const uPhase = new Float32Array(WAVE_COUNT),uLabQ=new Float32Array(WAVE_COUNT);
+  let labModes=null,labOriginX=0,labOriginZ=0;
+  const savedWaves=waves.map(w=>({...w}));
+  function setLab(config,x=0,z=0){labModes=config?makeLabWaves(config):null;labOriginX=x;labOriginZ=z;uniforms.uLab.value=labModes?1:0;for(let i=0;i<WAVE_COUNT;i++){const w=waves[i],l=labModes?.[i];if(labModes){const v=l||{L:60,k:Math.PI/30,omega:0,amp:0,dx:1,dz:0,phase:0,Q:0};Object.assign(w,{L:v.L,k:v.k,omega:v.omega,baseAmp:v.amp,baseDx:v.dx,baseDz:v.dz,dx:v.dx,dz:v.dz,amp:v.amp,phase:v.phase+v.k*(v.dx*x+v.dz*z)});uLabQ[i]=v.Q;}else{Object.assign(w,savedWaves[i]);w.phase+=w.k*(w.dx*x+w.dz*z);uLabQ[i]=0;}uW[i].set(w.baseDx,w.baseDz,w.k,w.baseAmp);uPhase[i]=w.phase;}for(const fp of uniforms.uFoamPatches.value)fp.w=0;return labModes;}
   const detailBand=createSpectralBand({n:64,length:64,peak:16,minL:5,maxL:28,heading:0.5,seed:121,gamma:2});
   const makeTexture=(b,field)=>{const t=new THREE.DataTexture(b[field],b.n,b.n,THREE.RGBAFormat,THREE.FloatType);t.minFilter=t.magFilter=THREE.NearestFilter;t.generateMipmaps=false;t.needsUpdate=true;return t;};
   const detailTexture=makeTexture(detailBand,'data');
@@ -169,7 +173,7 @@ export function createOceanSystem() {
     uBig: { value: 0.55 },
     uW: { value: uW },
     uHybrid:{value:1},uSpecC:{value:detailTexture},uShortOffset:{value:shortOffset},
-    uPhase: { value: uPhase },
+    uPhase: { value: uPhase },uLab:{value:0},uLabQ:{value:uLabQ},
     uOff: { value: new THREE.Vector2() }, // Snapped grid origin in local world space
     uOrigin: { value: new THREE.Vector2() }, // Floating-origin world accumulator for texture/noise continuity
     uFocus: { value: new THREE.Vector2() }, // Boat XZ for camera-independent wave LOD
@@ -204,6 +208,7 @@ export function createOceanSystem() {
 uniform float uAmp, uChop, uBig;
 uniform vec4 uW[${WAVE_COUNT}];
 uniform float uPhase[${WAVE_COUNT}];
+uniform float uLab,uLabQ[${WAVE_COUNT}];
 uniform vec2 uRot, uOff, uFocus;
 uniform float uHybrid;
 uniform sampler2D uSpecC;
@@ -239,17 +244,18 @@ void main() {
     vec4 w = uW[i];
     vec2 d = vec2(uRot.x * w.x - uRot.y * w.y, uRot.y * w.x + uRot.x * w.y);
     float L = 6.2831853 / w.z;
-    float a = w.w * (i < ${WIND_WAVES} ? uAmp : uBig) * (1.0 - smoothstep(L * 6.0, L * 14.0, dist));
+    float a = w.w * (uLab>0.5?1.0:(i < ${WIND_WAVES} ? uAmp : uBig)) * (1.0 - smoothstep(L * 6.0, L * 14.0, dist));
+    float q=uLab>0.5?uLabQ[i]:uChop;
     float ka = w.z * a;
     float f = w.z * dot(d, p.xz) - uPhase[i];
     float s = sin(f), c = cos(f);
-    o.xz += d * uChop * a * c;
+    o.xz += d * q * a * c;
     o.y += a * s;
-    tx += vec3(-uChop*ka*s*d.x*d.x,ka*c*d.x,-uChop*ka*s*d.x*d.y);
-    tz += vec3(-uChop*ka*s*d.x*d.y,ka*c*d.y,-uChop*ka*s*d.y*d.y);
-    J += uChop * ka * s;
+    tx += vec3(-q*ka*s*d.x*d.x,ka*c*d.x,-q*ka*s*d.x*d.y);
+    tz += vec3(-q*ka*s*d.x*d.y,ka*c*d.y,-q*ka*s*d.y*d.y);
+    J += q * ka * s;
     // Slightly lagged phase behind crest for lingering whitecap foam
-    trailJ += uChop * ka * sin(f + 0.65);
+    trailJ += q * ka * sin(f + 0.65);
   }
 
   if(uHybrid>0.5){vec4 micro=spectralSample(uSpecC,p.xz+uShortOffset,64.0);tx.y+=micro.z;tz.y+=micro.w;}
@@ -570,14 +576,14 @@ void main() {
       const w = waves[i];
       w.dx = rx * w.baseDx - ry * w.baseDz;
       w.dz = ry * w.baseDx + rx * w.baseDz;
-      w.amp = w.baseAmp * (w.isBig ? big : amp);
+      w.amp = w.baseAmp * (labModes?1:(w.isBig ? big : amp));
       w.phase = (w.phase + w.omega * dtWave) % TWO_PI;
       if (w.phase < 0) w.phase += TWO_PI;
       uPhase[i] = w.phase;
     }
 
     spectralTime+=dtWave;
-    if(hybridEnabled){detailBand.update(spectralTime,Math.min(0.65,amp*0.16));detailTexture.needsUpdate=true;}
+    if(hybridEnabled){detailBand.update(spectralTime,labModes?Math.min(.25,labModes[0].amp*.08):Math.min(0.65,amp*0.16));detailTexture.needsUpdate=true;}
     // Near-field foam parcels persist after formation and follow local flow.
     if(quality!=="low"){
       for(const fp of uniforms.uFoamPatches.value){if(fp.w<=0)continue;const f=sampleWaveField(fp.x,fp.y,foamSample,1);fp.x+=(f.vx*0.45+uniforms.uWind.value.x*0.15)*dtWave;fp.y+=(f.vz*0.45+uniforms.uWind.value.y*0.15)*dtWave;fp.z+=dtWave*0.28;fp.w=Math.max(0,fp.w-dtWave*0.14);}
@@ -642,9 +648,9 @@ void main() {
         const w = waves[i];
         const a = w.amp * (1 - smoothstep(w.L * 6, w.L * 14, dist));
         const f = w.k * (w.dx * px + w.dz * pz) - w.phase;
-        const c = Math.cos(f);
-        ox += w.dx * ch * a * c;
-        oz += w.dz * ch * a * c;
+        const c = Math.cos(f),q=labModes?uLabQ[i]:ch;
+        ox += w.dx * q * a * c;
+        oz += w.dz * q * a * c;
       }
       px = x - ox;
       pz = z - oz;
@@ -660,17 +666,17 @@ void main() {
     for (let i = 0; i < WAVE_COUNT; i++) {
       const w = waves[i];
       const a = w.amp * (1 - smoothstep(w.L * 6, w.L * 14, dist));
-      const ka = w.k * a;
+      const ka = w.k * a,q=labModes?uLabQ[i]:ch;
       const f = w.k * (w.dx * px + w.dz * pz) - w.phase;
       const s = Math.sin(f);
       const c = Math.cos(f);
       h += a * s;
-      compression+=ch*ka*s;
-      txX-=ch*ka*s*w.dx*w.dx;txY+=ka*c*w.dx;txZ-=ch*ka*s*w.dx*w.dz;
-      tzX-=ch*ka*s*w.dx*w.dz;tzY+=ka*c*w.dz;tzZ-=ch*ka*s*w.dz*w.dz;
-      vx += w.dx * ch * a * w.omega * s;
+      compression+=q*ka*s;
+      txX-=q*ka*s*w.dx*w.dx;txY+=ka*c*w.dx;txZ-=q*ka*s*w.dx*w.dz;
+      tzX-=q*ka*s*w.dx*w.dz;tzY+=ka*c*w.dz;tzZ-=q*ka*s*w.dz*w.dz;
+      vx += w.dx * q * a * w.omega * s;
       vy -= a * w.omega * c;
-      vz += w.dz * ch * a * w.omega * s;
+      vz += w.dz * q * a * w.omega * s;
     }
 
     const nx=tzY*txZ-tzZ*txY,ny=tzZ*txX-tzX*txZ,nz=tzX*txY-tzY*txX;
@@ -690,7 +696,7 @@ void main() {
     let steep=0;for(const w of waves)steep+=w.k*w.baseAmp*(w.isBig?swellHs:windHs);
     return Math.min(requested,0.78/Math.max(steep,0.001));
   }
-  function resetWavePhases(x,z){for(let i=0;i<WAVE_COUNT;i++){const w=waves[i];w.phase=((i*2.399963229728653+0.7+w.k*(w.dx*x+w.dz*z))%TWO_PI+TWO_PI)%TWO_PI;uPhase[i]=w.phase;}spectralTime=0;shortOffset.set(-x,-z);}
+  function resetWavePhases(x,z){if(labModes){for(let i=0;i<WAVE_COUNT;i++){const w=waves[i];w.phase=(labModes[i]?.phase||0)+w.k*(w.dx*x+w.dz*z);uPhase[i]=w.phase;}spectralTime=0;shortOffset.set(-x,-z);return;}for(let i=0;i<WAVE_COUNT;i++){const w=waves[i];w.phase=((i*2.399963229728653+0.7+w.k*(w.dx*x+w.dz*z))%TWO_PI+TWO_PI)%TWO_PI;uPhase[i]=w.phase;}spectralTime=0;shortOffset.set(-x,-z);}
   const diagnosticHeights=new Float64Array(256);
   function measureSea(x,z){for(let i=0;i<256;i++){const a=i*2.399963229728653,r=18+Math.sqrt((i+.5)/256)*380;diagnosticHeights[i]=sampleWaveField(x+Math.cos(a)*r,z+Math.sin(a)*r,_out,3).h;}return surfaceStatistics(diagnosticHeights);}
   function getWaveHeight(x, z) {
@@ -710,6 +716,7 @@ void main() {
     getWaveHeight,
     measureSea,
     resetWavePhases,
+    setLab,
     limitChop,
     setQuality,
     setWaveModel,
