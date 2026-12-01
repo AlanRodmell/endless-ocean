@@ -35,6 +35,15 @@ const found=new Set(Array.isArray(saved.found)?saved.found.filter(x=>typeof x===
 let yaw=valid(saved.yaw)?saved.yaw:0,pitch=-.12,lights=true,returning=false;
 const terrain=new Map(),features=new Map(),size=256;
 const rockMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
+
+// Approximate moving caustic illumination on the seabed, fading with depth.
+const causticTime={value:0};
+rockMat.onBeforeCompile=shader=>{
+ shader.uniforms.deepTime=causticTime;
+ shader.vertexShader='varying vec3 deepPosition;\n'+shader.vertexShader.replace('#include <worldpos_vertex>','#include <worldpos_vertex>\n deepPosition=(modelMatrix*vec4(transformed,1.0)).xyz;');
+ shader.fragmentShader='uniform float deepTime; varying vec3 deepPosition;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`float a=sin(deepPosition.x*.38+sin(deepPosition.z*.31+deepTime*.7)*2.0+deepTime*.4);float b=sin(deepPosition.z*.45+sin(deepPosition.x*.29-deepTime*.5)*2.0);float caustic=pow(max(0.0,1.0-abs(a+b)),9.0)*exp(min(0.0,deepPosition.y)/32.0);outgoingLight+=vec3(.15,.36,.38)*caustic;\n#include <opaque_fragment>`);
+};
+
 const featureGeo=new THREE.ConeGeometry(1,7,6),featureMat=new THREE.MeshStandardMaterial({color:0x2b797e,emissive:0x0b4848,emissiveIntensity:.7});
 function stream(){const cx=Math.floor(pos.x/size),cz=Math.floor(pos.z/size);for(let i=cx-2;i<=cx+2;i++)for(let j=cz-2;j<=cz+2;j++){const key=i+':'+j;if(terrain.has(key))continue;
 const geo=new THREE.PlaneGeometry(size,size,32,32).rotateX(-Math.PI/2),p=geo.attributes.position,colors=[];for(let k=0;k<p.count;k++){const x=p.getX(k)+(i+.5)*size,z=p.getZ(k)+(j+.5)*size,y=floorHeight(x,z,seed);p.setY(k,y);const c=new THREE.Color().setHSL(.52,.12,.19+.13*hash(Math.floor(x/8),Math.floor(z/8),seed));colors.push(c.r,c.g,c.b);}geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));geo.computeVertexNormals();const mesh=new THREE.Mesh(geo,rockMat);mesh.position.set((i+.5)*size,0,(j+.5)*size);scene.add(mesh);terrain.set(key,mesh);
@@ -87,6 +96,6 @@ ocean.updateWaves(dt,pos.x,pos.z);const surface=ocean.getWaveHeight(pos.x,pos.z)
 vessel.position.set(12,ocean.getWaveHeight(12,0),0);stream();camera.position.copy(pos);camera.position.y+=Math.sin(clock*1.5)*.025;look.copy(camera.position).add(forward);camera.lookAt(look);rig.position.y=Math.sin(clock*2.4)*.018;rig.rotation.z=Math.sin(clock*1.2)*.018;dust.position.set(Math.floor(pos.x/12)*12,Math.floor(pos.y/12)*12,Math.floor(pos.z/12)*12);
 const depth=Math.max(0,surface-pos.y),cameraDepth=Math.max(0,ocean.getWaveHeight(camera.position.x,camera.position.z)-camera.position.y),under=cameraDepth>.1;
 ocean.dome.visible=!under;scene.fog=under?fog:null;waterColor.setRGB(.012*Math.exp(-cameraDepth/180),.16*Math.exp(-cameraDepth/210)+.003,.24*Math.exp(-cameraDepth/260)+.008);scene.background=under?waterColor:null;fog.color.copy(waterColor);fog.density=.012+Math.min(.028,cameraDepth/18000);ambient.intensity=under?1.3*Math.exp(-cameraDepth/100)+.035:1.4;sun.intensity=under?2*Math.exp(-cameraDepth/65):2;rig.visible=under;dust.visible=under;lamp.visible=under&&lights;lamp.position.copy(pos).addScaledVector(right,.35).addScaledVector(forward,.35);lamp.target.position.copy(pos).addScaledVector(forward,30);
-atmosphere(dt,clock,under,depth);instruments(dt,depth);
+causticTime.value=clock;atmosphere(dt,clock,under,depth);instruments(dt,depth);
 $('readout').textContent=Math.round(depth)+' m · '+zone(depth)+' · clearance '+Math.round(pos.y-bottom)+' m · heading '+Math.round((yaw*180/Math.PI%360+360)%360)+'° · '+found.size+' discoveries';renderer.render(scene,camera);}
 requestAnimationFrame(frame);
