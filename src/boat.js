@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { immersionForce, signedDrag } from "./hydrodynamics.js";
+import { immersionForce, signedDrag, hullFroth } from "./hydrodynamics.js";
 import {
   BOAT_DIMS,
   DECK_BOUNDS,
@@ -155,6 +155,8 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
   let flickerT = 0;
   let bowRippleCooldown = 0;
   let sprayBudget=0,spindriftBudget=0,deckClock=0;
+  let frothClock=0;const frothSites=[...[-.34,-.10,.16,.36].flatMap(t=>[[-1,t],[1,t]]),[0,-.48],[0,.48]];
+  const frothSample={};
   const washPoint=new THREE.Vector3(),washSample={h:0,nx:0,ny:1,nz:0,vx:0,vy:0,vz:0,compression:0};
   const washSites=[[-2.55,3.0],[2.55,3.0],[-2.55,6.0],[2.55,6.0],[-2.25,9.4],[2.25,9.4]];
   const deckBaseRoughness=()=>systems.bilge==='flooded'?0.97:systems.bilge==='patched'?0.86:0.7575;
@@ -478,6 +480,30 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
       s.y,
       0.75,
     );
+
+    // Sample incoming orbital flow along the hull, even with a dead engine.
+    frothClock+=dt;
+    if(frothClock>=0.10){const elapsed=frothClock;frothClock=0;
+      for(let i=0;i<frothSites.length;i++){
+        const [side,t]=frothSites[i],lz=t*L,half=BOAT_DIMS.B*.5,along=(t+.5);
+        const taper=along<.34?Math.pow(Math.max(along/.34,0),.72):along<.86?1:1-.28*Math.pow((along-.86)/.14,2);
+        const lx=side*(half*taper+.16);
+        const x=s.x+cs*lx+sn*lz,z=s.z-sn*lx+cs*lz;
+        const nx=side?cs*side:sn*Math.sign(t),nz=side?-sn*side:cs*Math.sign(t);
+        const f=ocean.sampleWaveField(x,z,frothSample,3);
+        const pointY=s.y-Math.sin(s.pitch)*lz+Math.sin(s.roll)*lx;
+        const pointVy=s.vy-Math.cos(s.pitch)*s.vp*lz+Math.cos(s.roll)*s.vr*lx;
+        const pointVx=s.vx+s.vh*(cs*lz-sn*lx),pointVz=s.vz-s.vh*(sn*lz+cs*lx);
+        const rvx=f.vx-pointVx,rvz=f.vz-pointVz;
+        const incoming=-(rvx*nx+rvz*nz);
+        const contact=1-THREE.MathUtils.smoothstep(Math.abs(f.h-pointY),.65,2.5);
+        const strength=hullFroth(incoming,Math.abs(f.vy-pointVy),contact);
+        const spot=ocean.uniforms.uHullFroth.value[i];
+        spot.set(x+nx*.18,z+nz*.18,.65+strength*1.2,THREE.MathUtils.lerp(spot.w,strength,1-Math.exp(-elapsed*(strength>spot.w?9:3))));
+        if(strength>.12)ocean.spawnHullFoam(x+nx*.35,z+nz*.35,strength);
+        if(strength>.48&&Math.random()<strength*.6)emitSpray(x+nx*.25,f.h+.1,z+nz*.25,f.vx+nx*strength*1.8,.6+strength*2.2,f.vz+nz*strength*1.8,.45+strength*.35);
+      }
+    }
 
     // ---- Bow Splashdown Spray Plumes & Shock Ripples ----
     bowRippleCooldown -= dt;

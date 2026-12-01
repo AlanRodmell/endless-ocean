@@ -188,6 +188,8 @@ export function createOceanSystem() {
     uWindStrength:{value:1},
     uFoamPatches:{value:Array.from({length:32},()=>new THREE.Vector4(0,0,0,0))},
     uBoatMotion:{value:new THREE.Vector4()},
+    uHullFroth:{value:Array.from({length:10},()=>new THREE.Vector4())},
+    uHullFoam:{value:Array.from({length:24},()=>new THREE.Vector4())},
     uRot: { value: new THREE.Vector2(1, 0) },
     uWind: { value: new THREE.Vector2(Math.cos(WIND_ANGLE), Math.sin(WIND_ANGLE)) },
     uLampPos: { value: new THREE.Vector3() },
@@ -295,6 +297,7 @@ uniform float uWindStrength,uWetness,uReflectionPlane,uReflectionEnabled;
 uniform sampler2D uSceneReflection;
 uniform mat4 uReflectionMatrix;
 uniform vec4 uBoatMotion;
+uniform vec4 uHullFroth[10],uHullFoam[24];
 uniform vec4 uFoamPatches[32];
 uniform vec4 uBoat, uBoatHull;
 uniform vec3 uWake[24];
@@ -514,6 +517,12 @@ void main() {
       }
     }
   }
+  // Immediate contact froth and detached foam parcels carried by the water.
+  if(dot(bp,bp)<3600.0){
+    float bubbles=smoothstep(.25,.72,fbm2(p*4.5+uTime*.12));
+    for(int i=0;i<10;i++){vec4 f=uHullFroth[i];if(f.w>.01){float r=length(vWorld.xz-f.xy);bfoam=max(bfoam,(1.0-smoothstep(f.z*.15,f.z,r))*f.w*(.45+.55*bubbles));}}
+    for(int i=0;i<24;i++){vec4 f=uHullFoam[i];if(f.w>.01){float r=length(vWorld.xz-f.xy);bfoam=max(bfoam,(1.0-smoothstep(f.z*.22,f.z,r))*f.w*(.25+.75*bubbles));}}
+  }
   col = mix(col, foamCol, clamp(bfoam, 0.0, 1.0) * 0.9);
 
   // Horizon fog matching boat & sky
@@ -622,6 +631,8 @@ void main() {
   rainMesh.visible = false;
 
   // ---- Per-frame wave state update (phase wrapping + precomputed directions/amps) ----
+  let hullFoamCursor=0;
+  function spawnHullFoam(x,z,strength){const slots=uniforms.uHullFoam.value;const slot=slots[hullFoamCursor];slot.set(x,z,.55+strength*.65,strength*.8);hullFoamCursor=(hullFoamCursor+1)%slots.length;}
   function updateWaves(dtWave, focusX, focusZ) {
     const rx = uniforms.uRot.value.x;
     const ry = uniforms.uRot.value.y;
@@ -650,6 +661,7 @@ void main() {
 
     spectralTime+=dtWave;
     if(hybridEnabled){detailBand.update(spectralTime,labModes?Math.min(.25,labModes[0].amp*.08):Math.min(0.65,amp*0.16));detailTexture.needsUpdate=true;}
+    for(const f of uniforms.uHullFoam.value){if(f.w<=0)continue;const water=sampleWaveField(f.x,f.y,foamSample,2);f.x+=(water.vx+uniforms.uWind.value.x*.08)*dtWave;f.y+=(water.vz+uniforms.uWind.value.y*.08)*dtWave;f.z+=dtWave*.22;f.w=Math.max(0,f.w-dtWave*.22);}
     // Near-field foam parcels persist after formation and follow local flow.
     if(quality!=="low"){
       for(const fp of uniforms.uFoamPatches.value){if(fp.w<=0)continue;const f=sampleWaveField(fp.x,fp.y,foamSample,1);fp.x+=(f.vx*0.45+uniforms.uWind.value.x*0.15)*dtWave;fp.y+=(f.vz*0.45+uniforms.uWind.value.y*0.15)*dtWave;fp.z+=dtWave*0.28;fp.w=Math.max(0,fp.w-dtWave*0.14);}
@@ -672,7 +684,7 @@ void main() {
     const mod=(v,L)=>((v%L)+L)%L;shortOffset.set(mod(shortOffset.x+dx,64),mod(shortOffset.y+dz,64));
     uniforms.uFocus.value.x-=dx;uniforms.uFocus.value.y-=dz;
     uniforms.uOff.value.x-=dx;uniforms.uOff.value.y-=dz;
-    for(const fp of uniforms.uFoamPatches.value){fp.x-=dx;fp.y-=dz;}
+    for(const fp of [...uniforms.uFoamPatches.value,...uniforms.uHullFroth.value,...uniforms.uHullFoam.value]){fp.x-=dx;fp.y-=dz;}
     for (let i = 0; i < WAVE_COUNT; i++) {
       const w = waves[i];
       // p_new = p_old - (dx, dz) => k*dot(d, p_old) - phase_old = k*dot(d, p_new) - (phase_old - k*dot(d, (dx, dz)))
@@ -778,6 +790,7 @@ void main() {
     updateWaves,
     rebaseOrigin,
     spawnRipple,
+    spawnHullFoam,
     sampleWaveField,
     getWaveHeight,
     measureSea,

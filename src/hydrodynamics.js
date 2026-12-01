@@ -8,3 +8,6 @@ export function immersionForce(depth,draft,relativeVerticalVelocity){
 export function signedDrag(relativeVelocity,linear,quadratic){
   return relativeVelocity*(linear+quadratic*Math.abs(relativeVelocity));
 }
+
+// Relative flow directed into the hull generates aeration; departing flow does not.
+export function hullFroth(inwardSpeed,verticalSpeed,contact){const energy=Math.max(0,inwardSpeed-0.08)+0.35*Math.max(0,verticalSpeed-0.2);return Math.min(1,Math.max(0,contact))*(1-Math.exp(-energy*0.8));}
