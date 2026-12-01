@@ -1,0 +1,38 @@
+{
+  "license": "CC0-1.0",
+  "polyhaven": [
+    "coral_mud_01",
+    "gravelly_sand",
+    "sandy_gravel",
+    "rock_ground",
+    "rocks_ground_02",
+    "rocky_gravel",
+    "gravel_ground_01",
+    "brown_mud_rocks_01",
+    "aerial_beach_01",
+    "damp_sand",
+    "coast_sand_01",
+    "coast_sand_02",
+    "coast_sand_04",
+    "sand_03",
+    "mossy_rock",
+    "rock_face",
+    "cliff_side",
+    "rock_01",
+    "rock_pitted_mossy",
+    "rock_04",
+    "aerial_rocks_02"
+  ],
+  "ambientcg": [
+    "Ground061",
+    "Ground095A",
+    "Ground083",
+    "Ground009",
+    "Ground014",
+    "Ground054",
+    "Ground079S",
+    "Ground049C",
+    "Ground029",
+    "Ground106"
+  ]
+}
