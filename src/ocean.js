@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import {createSpectralBand} from "./spectral.js";
-import {groupAmplitudes,periodToWavelength,mixedAmplitudes,localSeaAmplitudes,splitWindEnergy} from "./waveSpectrum.js";
+import {groupAmplitudes,periodToWavelength,mixedAmplitudes,localSeaAmplitudes,splitWindEnergy,surfaceStatistics} from "./waveSpectrum.js";
 
 // ---- Shared Gerstner wave spectrum ----
 export const WIND_ANGLE = 0.5;
@@ -281,7 +281,7 @@ void main() {
     float hb = hullHalfBeam(tHull);
     float rx = abs(bl.x) / max(hb, 0.25);
     float rz = abs(bl.y) / uBoatHull.y;
-    float inside = (1.0 - smoothstep(0.68, 1.0, rx)) * (1.0 - smoothstep(0.84, 1.0, rz));
+    float inside = (1.0 - smoothstep(0.74, 0.96, rx)) * (1.0 - smoothstep(0.88, 0.98, rz));
     if (inside > 0.001) {
       float keelFloor = uBoatHull.z - 0.65;
       wp.y = mix(wp.y, min(wp.y, keelFloor), inside);
@@ -727,6 +727,8 @@ void main() {
     let steep=0;for(const w of waves)steep+=w.k*w.baseAmp*(w.isBig?swellHs:windHs);
     return Math.min(requested,0.85/Math.max(steep,0.001));
   }
+  const diagnosticHeights=new Float64Array(256);
+  function measureSea(x,z){for(let i=0;i<256;i++){const a=i*2.399963229728653,r=18+Math.sqrt((i+.5)/256)*380;diagnosticHeights[i]=sampleWaveField(x+Math.cos(a)*r,z+Math.sin(a)*r,_out,3).h;}return surfaceStatistics(diagnosticHeights);}
   function getWaveHeight(x, z) {
     return sampleWaveField(x, z, _out, 2).h;
   }
@@ -742,6 +744,7 @@ void main() {
     spawnRipple,
     sampleWaveField,
     getWaveHeight,
+    measureSea,
     limitChop,
     setQuality,
     setWaveModel,

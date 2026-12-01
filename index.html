@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <title>Endless Ocean — Spectral Seas v0.9.5</title>
+    <title>Endless Ocean — Spectral Seas v0.9.6</title>
     <style>
       :root {
         box-sizing: border-box;
@@ -195,7 +195,7 @@
 
     <div id="ui">
       <div class="panel-header">
-        <span class="title">Endless Ocean <small>v0.9.5</small></span>
+        <span class="title">Endless Ocean <small>v0.9.6</small></span>
         <div class="header-actions">
           <button id="audioBtn" title="Toggle ocean audio">
             Audio: Off
@@ -280,7 +280,7 @@
           <label>Local wavelength (m) <span id="localLengthValue">16</span><input id="localLength" type="range" min="7" max="26" step="1" value="16"/></label>
           <label>Swell period (s) <span id="swellPeriodValue">9</span><input id="swellPeriod" type="range" min="5" max="18" step="0.5" value="9"/></label>
           <label>Wave grouping <span id="groupingValue">0.35</span><input id="grouping" type="range" min="0" max="1" step="0.05" value="0.35"/></label>
-          <label>Sea preset <select id="seaPreset"><option value="">Custom</option><option value="calm">Calm</option><option value="moderate">Moderate</option><option value="rough">Rough</option><option value="storm">Severe storm</option></select></label>
+          <label>Sea preset <select id="seaPreset"><option value="">Custom</option><option value="calm">Calm</option><option value="moderate">Moderate</option><option value="rough">Rough</option><option value="storm">Severe storm</option><option value="extreme">Extreme storm</option></select></label>
           <label
             >Time of day
             <input
@@ -311,7 +311,7 @@
               id="amp"
               type="range"
               min="0.05"
-              max="5"
+              max="6"
               step="0.05"
               value="1.6"
           /></label>
@@ -331,7 +331,7 @@
               id="big"
               type="range"
               min="0"
-              max="7"
+              max="15"
               step="0.1"
               value="1.8"
           /></label>
@@ -363,6 +363,7 @@
     <div id="hud">
       <div id="bt">0.0 kn · pitch 0.0° · roll 0.0°</div>
       <div id="pos" class="muted">drift 0 m, 0 m</div>
+      <div id="waveStats" class="muted">Sampling sea state…</div>
       <div id="fps" class="muted">initializing…</div>
     </div>
 
