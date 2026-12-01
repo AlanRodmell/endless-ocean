@@ -2,11 +2,11 @@ import {GLTFLoader} from 'https://unpkg.com/three@0.170.0/examples/jsm/loaders/G
 import {oarweedGeometry} from './marineAssets.js?v=0.2.21';
 import * as T from 'three';
 import {OrbitControls} from 'https://unpkg.com/three@0.170.0/examples/jsm/controls/OrbitControls.js';
-import {atlas,bakePhotos,SIZE,terrainSample} from './terrainAtlas.js?v=0.7.0';
+import {atlas,bakePhotos,SIZE,terrainSample} from './terrainAtlas.js?v=0.9.0';
 const $=id=>document.getElementById(id),cv=$('view'),map=$('map'),ctx=map.getContext('2d');
-const renderer=new T.WebGLRenderer({canvas:cv,antialias:false});renderer.setPixelRatio(1);renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;
+const renderer=new T.WebGLRenderer({canvas:cv,antialias:false});renderer.setPixelRatio(1);renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=.85;
 const scene=new T.Scene(),camera=new T.PerspectiveCamera(48,1,.2,1800),ctl=new OrbitControls(camera,cv);camera.position.set(155,120,180);ctl.target.set(0,6,0);ctl.enableDamping=true;
-const ambient=new T.HemisphereLight(0xc7efff,0x605648,1.9),sun=new T.DirectionalLight(0xfff1db,2.2);sun.position.set(-70,110,45);scene.add(ambient,sun);
+const ambient=new T.HemisphereLight(0xc7efff,0x605648,1.15),sun=new T.DirectionalLight(0xfff1db,1.45);sun.position.set(-70,110,45);scene.add(ambient,sun);
 let current=null,mesh=null,texture=null,serial=0,extraTextures=[],props=null;
 const limits=()=>({fast:{rock:80000,formation:150000,coral:50000,kelp:24,pebble:180},balanced:{rock:200000,formation:350000,coral:150000,kelp:60,pebble:400},detail:{rock:450000,formation:800000,coral:400000,kelp:120,pebble:800}}[$('quality').value]);
 const tris=g=>(g.index?.count||g.attributes.position.count)/3;
