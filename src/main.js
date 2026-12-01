@@ -243,7 +243,7 @@ let naturalWeather=false,weatherClock=0;
 const weatherSequence=["sunny","cloudy","rain","storm","rain","cloudy","fog","sunny"];
 let weatherIndex=1;
 $("wx").onchange = (e) => {naturalWeather=e.target.value==="auto";weatherClock=0;wxTgt=naturalWeather?WEATHER[weatherSequence[weatherIndex]]:WEATHER[e.target.value];envDirtyTimer=0;};
-const seaPresets={calm:[0.3,0.65,0.6,"sunny",0.5],moderate:[1.6,0.8,1.8,"cloudy",1],rough:[3.5,0.9,3.6,"rain",1.4],storm:[4.5,1,5.5,"storm",2]};
+const seaPresets={calm:[0.3,0.65,0.6,"sunny",0.5],moderate:[1.6,0.8,1.8,"cloudy",1],rough:[3.5,0.9,3.6,"rain",1.4],storm:[10,1,11,"storm",2]};
 $("seaPreset").onchange=e=>{const p=seaPresets[e.target.value];if(!p)return;[baseAmp,baseChop,baseBig]=p;windSpeed=p[4];naturalWeather=false;wxTgt=WEATHER[p[3]];$("wx").value=p[3];$("amp").value=baseAmp;$("chop").value=baseChop;$("big").value=baseBig;$("spd").value=windSpeed;if(calibration){seaAmp=baseAmp;seaSwell=baseBig;seaChop=baseChop;resetCalibration();}};
 let calibration=false,calX=0,calZ=0;
 const gauge=new THREE.Group();
@@ -271,7 +271,7 @@ document.querySelectorAll("[data-workshop-view]").forEach(b=>b.onclick=()=>{work
 window.addEventListener("keydown",e=>{if(e.key==="Escape"&&workshopOpen)setWorkshop(false);});
 
 let diagnosticClock=0,measuredSea={hs:0,range:0},largestRange=0;
-let seaAmp=baseAmp*WEATHER.cloudy[3],seaSwell=baseBig+WEATHER.cloudy[5],seaChop=baseChop;
+let seaAmp=baseAmp*WEATHER.cloudy[3],seaSwell=baseBig+WEATHER.cloudy[5],seaChop=baseChop,stormSpectrumMix=0;
 
 // ---- Resize ----
 function resize() {
@@ -339,10 +339,13 @@ function frame(now) {
     3;
 
   ocean.uniforms.uRot.value.set(1, 0); // fixed wave headings preserve phase continuity
-  const targetAmp=calibration?baseAmp:Math.max(0.05,baseAmp*wxNow[3]*(1+wob(0.09,0.047,0.131,1.3)*0.15*vari));
-  const targetSwell=calibration?baseBig:Math.max(0,baseBig+wxNow[5]);
-  seaAmp+=(targetAmp-seaAmp)*(1-Math.exp(-dt*0.12));
-  seaSwell+=(targetSwell-seaSwell)*(1-Math.exp(-dt*0.06));
+  const explicitStorm=$("seaPreset").value==="storm";
+  stormSpectrumMix+=((explicitStorm?1:0)-stormSpectrumMix)*(1-Math.exp(-dt*.14));
+  ocean.setStormMix(stormSpectrumMix,Math.min(1,Math.max(0,seaChop)));
+  const targetAmp=calibration||explicitStorm?baseAmp:Math.max(0.05,baseAmp*wxNow[3]*(1+wob(0.09,0.047,0.131,1.3)*0.15*vari));
+  const targetSwell=calibration||explicitStorm?baseBig:Math.max(0,baseBig+wxNow[5]);
+  seaAmp+=(targetAmp-seaAmp)*(1-Math.exp(-dt*(explicitStorm?.24:.12)));
+  seaSwell+=(targetSwell-seaSwell)*(1-Math.exp(-dt*(explicitStorm?.18:.06)));
   seaChop+=((calibration?baseChop:baseChop*wxNow[4])-seaChop)*(1-Math.exp(-dt*0.2));
   ocean.uniforms.uAmp.value=seaAmp;
   ocean.uniforms.uBig.value=seaSwell;

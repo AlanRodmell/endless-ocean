@@ -27,3 +27,6 @@ export function splitWindEnergy(hs,share,cap=1.5){const local=Math.min(Math.max(
 export function surfaceStatistics(values){let min=Infinity,max=-Infinity,sum=0,sum2=0;for(const v of values){min=Math.min(min,v);max=Math.max(max,v);sum+=v;sum2+=v*v;}const n=values.length;if(!n)return {hs:0,range:0,min:0,max:0};return {hs:4*Math.sqrt(Math.max(0,sum2/n-(sum/n)**2)),range:max-min,min,max};}
 
 export function crestShape(height,coefficient){return {height:height*(1+coefficient*height),derivative:1+2*coefficient*height};}
+
+export function blendStormSpectrum(lengths,base,peak,width,blend){const storm=groupAmplitudes(lengths,peak,width),t=Math.max(0,Math.min(1,blend));return base.map((a,i)=>Math.sqrt((1-t)*a*a+t*storm[i]*storm[i]));}
+export function stormChopBudget(waves,requested){const weights=waves.map(w=>Math.abs(w.amp)*Math.sqrt(w.L)),sum=weights.reduce((a,b)=>a+b,0)||1,budget=.78*Math.max(0,Math.min(1,requested));return waves.map((w,i)=>Math.min(Math.max(0,requested),budget*weights[i]/sum/Math.max(1e-8,w.k*Math.abs(w.amp))));}

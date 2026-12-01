@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {groupAmplitudes,blendStormSpectrum,stormChopBudget} from '../src/waveSpectrum.js';
+test('storm retains height variance and shifts energy to longer waves',()=>{const L=[5,10,20,40,60,95,120,150],a=groupAmplitudes(L,42,.75),b=blendStormSpectrum(L,a,95,.29,1);assert.ok(Math.abs(b.reduce((s,v)=>s+v*v,0)-.125)<1e-10);assert.ok(b[5]>a[5]);assert.deepEqual(blendStormSpectrum(L,a,95,.29,0),a);});
+test('storm chop stays within safe strain budget',()=>{const waves=[{L:20,k:Math.PI/10,amp:3},{L:95,k:2*Math.PI/95,amp:8}];const q=stormChopBudget(waves,1);assert.ok(q.reduce((s,v,i)=>s+v*waves[i].k*waves[i].amp,0)<=.7800001);assert.ok(q[1]>q[0]);});

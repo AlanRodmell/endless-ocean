@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import {createSpectralBand} from "./spectral.js";
-import {groupAmplitudes,surfaceStatistics} from "./waveSpectrum.js";
+import {groupAmplitudes,surfaceStatistics,blendStormSpectrum,stormChopBudget} from "./waveSpectrum.js";
 import {makeLabWaves} from "./waveLab.js";
 
 // ---- Shared Gerstner wave spectrum ----
@@ -147,10 +147,12 @@ export function createOceanSystem() {
   });
 
   // Wrapped phases passed to GPU (vec4/float array)
-  const uPhase = new Float32Array(WAVE_COUNT),uLabQ=new Float32Array(WAVE_COUNT);
+  const uPhase = new Float32Array(WAVE_COUNT),uLabQ=new Float32Array(WAVE_COUNT),uStormQ=new Float32Array(WAVE_COUNT);
+  let stormMix=0,lastStormMix=-1,stormChop=1;
+  function setStormMix(value,chop){stormMix=Math.max(0,Math.min(1,value));stormChop=chop;}
   let labModes=null,labOriginX=0,labOriginZ=0;
   const savedWaves=waves.map(w=>({...w}));
-  function setLab(config,x=0,z=0){labModes=config?makeLabWaves(config):null;labOriginX=x;labOriginZ=z;uniforms.uLab.value=labModes?1:0;for(let i=0;i<WAVE_COUNT;i++){const w=waves[i],l=labModes?.[i];if(labModes){const v=l||{L:60,k:Math.PI/30,omega:0,amp:0,dx:1,dz:0,phase:0,Q:0};Object.assign(w,{L:v.L,k:v.k,omega:v.omega,baseAmp:v.amp,baseDx:v.dx,baseDz:v.dz,dx:v.dx,dz:v.dz,amp:v.amp,phase:v.phase+v.k*(v.dx*x+v.dz*z)});uLabQ[i]=v.Q;}else{Object.assign(w,savedWaves[i]);w.phase+=w.k*(w.dx*x+w.dz*z);uLabQ[i]=0;}uW[i].set(w.baseDx,w.baseDz,w.k,w.baseAmp);uPhase[i]=w.phase;}for(const fp of uniforms.uFoamPatches.value)fp.w=0;return labModes;}
+  function setLab(config,x=0,z=0){labModes=config?makeLabWaves(config):null;lastStormMix=-1;labOriginX=x;labOriginZ=z;uniforms.uLab.value=labModes?1:0;for(let i=0;i<WAVE_COUNT;i++){const w=waves[i],l=labModes?.[i];if(labModes){const v=l||{L:60,k:Math.PI/30,omega:0,amp:0,dx:1,dz:0,phase:0,Q:0};Object.assign(w,{L:v.L,k:v.k,omega:v.omega,baseAmp:v.amp,baseDx:v.dx,baseDz:v.dz,dx:v.dx,dz:v.dz,amp:v.amp,phase:v.phase+v.k*(v.dx*x+v.dz*z)});uLabQ[i]=v.Q;}else{Object.assign(w,savedWaves[i]);w.phase+=w.k*(w.dx*x+w.dz*z);uLabQ[i]=0;}uW[i].set(w.baseDx,w.baseDz,w.k,w.baseAmp);uPhase[i]=w.phase;}for(const fp of uniforms.uFoamPatches.value)fp.w=0;return labModes;}
   const detailBand=createSpectralBand({n:64,length:64,peak:16,minL:5,maxL:28,heading:0.5,seed:121,gamma:2});
   const makeTexture=(b,field)=>{const t=new THREE.DataTexture(b[field],b.n,b.n,THREE.RGBAFormat,THREE.FloatType);t.minFilter=t.magFilter=THREE.NearestFilter;t.generateMipmaps=false;t.needsUpdate=true;return t;};
   const detailTexture=makeTexture(detailBand,'data');
@@ -175,7 +177,7 @@ export function createOceanSystem() {
     uBig: { value: 0.55 },
     uW: { value: uW },
     uWetness:{value:0.8},uOpticsQuality:{value:1},uMicroDetail:{value:1},uFoamDetail:{value:1},uReflectionTexel:{value:new THREE.Vector2(1/512,1/288)},uSceneReflection:{value:null},uReflectionMatrix:{value:new THREE.Matrix4()},uReflectionPlane:{value:0},uReflectionEnabled:{value:0},uHybrid:{value:1},uSpecC:{value:detailTexture},uShortOffset:{value:shortOffset},
-    uPhase: { value: uPhase },uLab:{value:0},uLabQ:{value:uLabQ},
+    uPhase: { value: uPhase },uLab:{value:0},uLabQ:{value:uLabQ},uStormQ:{value:uStormQ},uStormMix:{value:0},
     uOff: { value: new THREE.Vector2() }, // Snapped grid origin in local world space
     uOrigin: { value: new THREE.Vector2() }, // Floating-origin world accumulator for texture/noise continuity
     uFocus: { value: new THREE.Vector2() }, // Boat XZ for camera-independent wave LOD
@@ -212,7 +214,7 @@ export function createOceanSystem() {
 uniform float uAmp, uChop, uBig;
 uniform vec4 uW[${WAVE_COUNT}];
 uniform float uPhase[${WAVE_COUNT}];
-uniform float uLab,uLabQ[${WAVE_COUNT}];
+uniform float uLab,uLabQ[${WAVE_COUNT}],uStormQ[${WAVE_COUNT}],uStormMix;
 uniform vec2 uRot, uOff, uFocus;
 uniform float uHybrid;
 uniform sampler2D uSpecC;
@@ -249,7 +251,7 @@ void main() {
     vec2 d = vec2(uRot.x * w.x - uRot.y * w.y, uRot.y * w.x + uRot.x * w.y);
     float L = 6.2831853 / w.z;
     float a = w.w * (uLab>0.5?1.0:(i < ${WIND_WAVES} ? uAmp : uBig)) * (1.0 - smoothstep(L * 6.0, L * 14.0, dist));
-    float q=uLab>0.5?uLabQ[i]:uChop;
+    float q=uLab>0.5?uLabQ[i]:mix(uChop,uStormQ[i],uStormMix);
     float ka = w.z * a;
     float f = w.z * dot(d, p.xz) - uPhase[i];
     float s = sin(f), c = cos(f);
@@ -295,7 +297,7 @@ void main() {
       `
 uniform float uAmp, uChop, uBig;
 uniform vec2 uWind, uOrigin;
-uniform float uWindStrength,uWetness,uReflectionPlane,uReflectionEnabled,uOpticsQuality,uMicroDetail,uFoamDetail;
+uniform float uWindStrength,uWetness,uReflectionPlane,uReflectionEnabled,uOpticsQuality,uMicroDetail,uFoamDetail,uStormMix;
 uniform vec2 uReflectionTexel;
 uniform sampler2D uSceneReflection;
 uniform mat4 uReflectionMatrix;
@@ -503,7 +505,9 @@ void main() {
   float z = vJ;
   float zTrail = vTrailJ;
   float fn = noise(p * 1.3 + vec2(3.0, uTime * 0.08)) * 0.6 + noise(p * 3.1 - uTime * 0.16) * 0.4;
-  float crestFoam = smoothstep(0.22, 0.52, z + (fn - 0.5) * 0.08);
+  float crestFoam = smoothstep(mix(.22,.075,uStormMix),mix(.52,.27,uStormMix),z+(fn-.5)*.08);
+  float stormBreak=smoothstep(.12,.38,z)*smoothstep(.10,.48,1.0-macroN.y)*uStormMix;
+  crestFoam=max(crestFoam,stormBreak*.95);
   // Break the smooth foam edge into elongated, wind-aligned wet streaks.
   vec2 foamP=vec2(dot(p,uWind),dot(p,vec2(-uWind.y,uWind.x)));
   vec2 foamWarp=vec2(noise(p*.45),noise(p*.53+13.0))-.5;
@@ -511,7 +515,7 @@ void main() {
   crestFoam*=mix(1.0,mix(0.42,1.0,smoothstep(0.28,0.68,streak)),uWetness);
   float crestRidges=smoothstep(0.28,0.5,z)*smoothstep(0.28,0.62,fn);
   crestFoam=max(crestFoam,crestRidges*0.9);
-  float trailFoam = smoothstep(0.26, 0.56, zTrail + (fn - 0.5) * 0.08) * 0.42;
+  float trailFoam = smoothstep(mix(.26,.09,uStormMix),mix(.56,.32,uStormMix),zTrail+(fn-.5)*.08)*mix(.42,.86,uStormMix);
   float lace=fbm2(p*2.8-uWind*uTime*0.14);
   // Cellular foam boundaries: nearest and second-nearest random cell sites.
   vec2 cellP=p*2.3+foamWarp*.8-uWind*uTime*.10;
@@ -677,6 +681,8 @@ void main() {
     const amp = uniforms.uAmp.value;
     const big = uniforms.uBig.value;
 
+    if(!labModes&&Math.abs(stormMix-lastStormMix)>.002){const weights=[...blendStormSpectrum(WIND_LENGTHS,BASE_AMPLITUDES.slice(0,WIND_WAVES),95,.29,stormMix),...blendStormSpectrum(SWELL_LENGTHS,BASE_AMPLITUDES.slice(WIND_WAVES),190,.27,stormMix)];for(let i=0;i<WAVE_COUNT;i++){waves[i].baseAmp=weights[i];uW[i].w=weights[i];}lastStormMix=stormMix;}
+    uniforms.uStormMix.value=labModes?0:stormMix;
     // Keep uTime bounded for noise shaders while wrapping wave phases cleanly
     uniforms.uTime.value = (uniforms.uTime.value + dtWave) % 36000;
     uniforms.uFocus.value.set(focusX, focusZ);
@@ -697,6 +703,7 @@ void main() {
       uPhase[i] = w.phase;
     }
 
+    if(!labModes&&stormMix>0){const qs=stormChopBudget(waves,stormChop);for(let i=0;i<WAVE_COUNT;i++)uStormQ[i]=qs[i];}
     spectralTime+=dtWave;
     if(hybridEnabled){detailBand.update(spectralTime,labModes?Math.min(.25,labModes[0].amp*.08):Math.min(0.65,amp*0.16));detailTexture.needsUpdate=true;}
     for(const f of uniforms.uHullFoam.value){if(f.w<=0)continue;const water=sampleWaveField(f.x,f.y,foamSample,2);f.x+=(water.vx+uniforms.uWind.value.x*.08)*dtWave;f.y+=(water.vz+uniforms.uWind.value.y*.08)*dtWave;f.z+=dtWave*.32;f.w=Math.max(0,f.w-dtWave*.14);}
@@ -704,7 +711,7 @@ void main() {
     if(quality!=="low"){
       for(const fp of uniforms.uFoamPatches.value){if(fp.w<=0)continue;const f=sampleWaveField(fp.x,fp.y,foamSample,1);fp.x+=(f.vx*0.45+uniforms.uWind.value.x*0.15)*dtWave;fp.y+=(f.vz*0.45+uniforms.uWind.value.y*0.15)*dtWave;fp.z+=dtWave*0.28;fp.w=Math.max(0,fp.w-dtWave*0.14);}
       foamClock+=dtWave;
-      if(foamClock>=0.12){foamClock=0;for(let i=0;i<8;i++){const angle=foamRandom()*TWO_PI,r=8+foamRandom()*65,x=focusX+Math.cos(angle)*r,z=focusZ+Math.sin(angle)*r;const f=sampleWaveField(x,z,foamSample,2);if(f.compression>0.24){uniforms.uFoamPatches.value[foamCursor].set(x,z,1+foamRandom()*2,Math.min(1,f.compression*1.8));foamCursor=(foamCursor+1)%32;}}}
+      if(foamClock>=0.12){foamClock=0;for(let i=0;i<8;i++){const angle=foamRandom()*TWO_PI,r=8+foamRandom()*65,x=focusX+Math.cos(angle)*r,z=focusZ+Math.sin(angle)*r;const f=sampleWaveField(x,z,foamSample,2);if(f.compression>(.24-.14*stormMix)){uniforms.uFoamPatches.value[foamCursor].set(x,z,1+foamRandom()*2+stormMix*2,Math.min(1,f.compression*(1.8+stormMix*2.2)));foamCursor=(foamCursor+1)%32;}}}
     }
     // Advance active ripples
     for (let i = 0; i < RIPPLE_COUNT; i++) {
@@ -764,7 +771,7 @@ void main() {
         const w = waves[i];
         const a = w.amp * (1 - smoothstep(w.L * 6, w.L * 14, dist));
         const f = w.k * (w.dx * px + w.dz * pz) - w.phase;
-        const c = Math.cos(f),q=labModes?uLabQ[i]:ch;
+        const c = Math.cos(f),q=labModes?uLabQ[i]:ch+(uStormQ[i]-ch)*stormMix;
         ox += w.dx * q * a * c;
         oz += w.dz * q * a * c;
       }
@@ -782,7 +789,7 @@ void main() {
     for (let i = 0; i < WAVE_COUNT; i++) {
       const w = waves[i];
       const a = w.amp * (1 - smoothstep(w.L * 6, w.L * 14, dist));
-      const ka = w.k * a,q=labModes?uLabQ[i]:ch;
+      const ka = w.k * a,q=labModes?uLabQ[i]:ch+(uStormQ[i]-ch)*stormMix;
       const f = w.k * (w.dx * px + w.dz * pz) - w.phase;
       const s = Math.sin(f);
       const c = Math.cos(f);
@@ -834,6 +841,7 @@ void main() {
     measureSea,
     resetWavePhases,
     setLab,
+    setStormMix,
     limitChop,
     setQuality,
     setWaveModel,

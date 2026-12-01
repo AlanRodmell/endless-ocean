@@ -49,7 +49,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
   scene.add(root);
 
   // ---- Bow Spray & Exhaust Smoke Particles (pool-based, zero GC) ----
-  const SPRAY_N = 960;
+  const SPRAY_N = 1800;
   const sprayPos = new Float32Array(SPRAY_N * 3);
   const sprayVel = new Float32Array(SPRAY_N * 3);
   const sprayLife = new Float32Array(SPRAY_N);
@@ -496,15 +496,15 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
         const spot=ocean.uniforms.uHullFroth.value[i];
         spot.set(x+nx*.22,z+nz*.22,1.05+strength*1.85,THREE.MathUtils.lerp(spot.w,strength,1-Math.exp(-elapsed*(strength>spot.w?13:2.5))));
         if(strength>.06)ocean.spawnHullFoam(x+nx*.65,z+nz*.65,strength);
-        if(strength>.20){const count=Math.min(7,Math.floor(strength*7+Math.random()));for(let j=0;j<count;j++)emitSpray(x+nx*(.25+Math.random()*.45)+(Math.random()-.5)*.55,f.h+.12+Math.random()*.3,z+nz*(.25+Math.random()*.45)+(Math.random()-.5)*.55,f.vx+nx*(.8+strength*3.1),.8+Math.random()*strength*3.8,f.vz+nz*(.8+strength*3.1),.6+strength*.65);}
+        if(strength>.14){const storm=ocean.uniforms.uStormMix.value;const count=Math.min(22,Math.floor(strength*(10+storm*19)+Math.random()));for(let j=0;j<count;j++)emitSpray(x+nx*(.25+Math.random()*.45)+(Math.random()-.5)*.55,f.h+.12+Math.random()*.3,z+nz*(.25+Math.random()*.45)+(Math.random()-.5)*.55,f.vx+nx*(.8+strength*3.1),.8+Math.random()*strength*(4.8+ocean.uniforms.uStormMix.value*5),f.vz+nz*(.8+strength*3.1),.6+strength*.65);}
       }
     }
 
     // ---- Bow Splashdown Spray Plumes & Shock Ripples ----
     bowRippleCooldown -= dt;
     if (s.slam > 0.12) {
-      sprayBudget+=s.slam*220*dt;
-      const count=Math.min(40,Math.floor(sprayBudget));sprayBudget-=count;
+      sprayBudget+=s.slam*(300+ocean.uniforms.uStormMix.value*350)*dt;
+      const count=Math.min(65,Math.floor(sprayBudget));sprayBudget-=count;
       const bowX = s.x - sn * (L * 0.43);
       const bowZ = s.z - cs * (L * 0.43);
 
@@ -533,16 +533,17 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
     }
 
     // Wind tears droplets from compressed wave crests near the vessel.
-    spindriftBudget=Math.min(12,spindriftBudget+Math.max(0,windStrength-1.1)*dt*18);
+    const stormSpray=ocean.uniforms.uStormMix.value;
+    spindriftBudget=Math.min(24,spindriftBudget+Math.max(0,windStrength-1.1)*dt*(25+stormSpray*65));
     while(spindriftBudget>=1){spindriftBudget--;const angle=Math.random()*Math.PI*2,r=6+Math.random()*32,x=s.x+Math.cos(angle)*r,z=s.z+Math.sin(angle)*r;const f=ocean.sampleWaveField(x,z,washSample,2);
-      if(f.compression>0.22){emitSpray(x,f.h+0.1,z,f.vx+windX*2.2,0.7+Math.random()*1.5,f.vz+windZ*2.2,0.6+Math.random()*0.6);}}
+      if(f.compression>(.22-stormSpray*.12)){const count=1+Math.floor(stormSpray*4);for(let j=0;j<count;j++)emitSpray(x+(Math.random()-.5)*1.4,f.h+.12,z+(Math.random()-.5)*1.4,f.vx+windX*(2.2+stormSpray*2),.7+Math.random()*(1.5+stormSpray*2.5),f.vz+windZ*(2.2+stormSpray*2),.6+Math.random()*.9);}}
     // Sample the actual outside waterline against the tilted aft deck.
     deckClock+=dt;
     if(deckClock>=0.12){const elapsed=deckClock;deckClock=0;let wash=0;
       root.updateMatrixWorld(true);
       for(const [x,z] of washSites){washPoint.set(x,DECK_BOUNDS.floorY+0.32,z);hullGroup.localToWorld(washPoint);
         const f=ocean.sampleWaveField(washPoint.x,washPoint.z,washSample,3),depth=f.h-washPoint.y;
-        if(depth>0.05){wash=Math.max(wash,Math.min(1,depth/1.3));const count=Math.min(9,Math.ceil(depth*5));
+        if(depth>0.05){wash=Math.max(wash,Math.min(1,depth/1.3));const count=Math.min(24,Math.ceil(depth*(8+ocean.uniforms.uStormMix.value*8)));
           for(let j=0;j<count;j++)emitSpray(washPoint.x+(Math.random()-0.5)*0.4,washPoint.y+0.2,washPoint.z+(Math.random()-0.5)*0.6,-Math.sign(x)*cs*(1+Math.random()*2)+windX,0.5+Math.random()*1.8,Math.sign(x)*sn*(1+Math.random()*2)+windZ,0.6+Math.random()*0.5);
         }}
       s.deckWash+=(wash-s.deckWash)*(1-Math.exp(-elapsed*(wash>s.deckWash?5:0.45)));
