@@ -258,7 +258,7 @@ let naturalWeather=false,weatherClock=0;
 const weatherSequence=["sunny","cloudy","rain","storm","rain","cloudy","fog","sunny"];
 let weatherIndex=1;
 $("wx").onchange = (e) => {naturalWeather=e.target.value==="auto";weatherClock=0;wxTgt=naturalWeather?WEATHER[weatherSequence[weatherIndex]]:WEATHER[e.target.value];envDirtyTimer=0;};
-const seaPresets={calm:[0.3,0.65,0.6,"sunny",0.5,4,6,0.04],moderate:[1.6,0.8,1.8,"cloudy",1,7,9,0.04],rough:[2.2,0.85,5.0,"rain",1.4,10,12,0.018],storm:[3.2,0.95,7.0,"storm",2,12,15,0.012]};
+const seaPresets={calm:[0.3,0.65,0.6,"sunny",0.5,4,6,0.04],moderate:[1.6,0.8,1.8,"cloudy",1,7,9,0.04],rough:[3.4,1,4.2,"rain",1.4,8,11,0.055],storm:[4.5,1,6.0,"storm",2,9,14,0.065]};
 let windPeriod=7,swellPeriod=9,shortEnergy=0.04,targetWindPeriod=7,targetSwellPeriod=9,targetShortEnergy=0.04;
 $("seaPreset").onchange=e=>{const p=seaPresets[e.target.value];if(!p)return;[baseAmp,baseChop,baseBig]=p;windSpeed=p[4];targetWindPeriod=p[5];targetSwellPeriod=p[6];targetShortEnergy=p[7];naturalWeather=false;wxTgt=WEATHER[p[3]];$("wx").value=p[3];$("amp").value=baseAmp;$("chop").value=baseChop;$("big").value=baseBig;$("spd").value=windSpeed;};
 let seaAmp=baseAmp*WEATHER.cloudy[3],seaSwell=baseBig+WEATHER.cloudy[5],seaChop=baseChop;
