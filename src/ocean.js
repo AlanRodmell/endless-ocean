@@ -172,7 +172,7 @@ export function createOceanSystem() {
     uChop: { value: 0.75 },
     uBig: { value: 0.55 },
     uW: { value: uW },
-    uHybrid:{value:1},uSpecC:{value:detailTexture},uShortOffset:{value:shortOffset},
+    uWetness:{value:0.8},uHybrid:{value:1},uSpecC:{value:detailTexture},uShortOffset:{value:shortOffset},
     uPhase: { value: uPhase },uLab:{value:0},uLabQ:{value:uLabQ},
     uOff: { value: new THREE.Vector2() }, // Snapped grid origin in local world space
     uOrigin: { value: new THREE.Vector2() }, // Floating-origin world accumulator for texture/noise continuity
@@ -291,7 +291,7 @@ void main() {
       `
 uniform float uAmp, uChop, uBig;
 uniform vec2 uWind, uOrigin;
-uniform float uWindStrength;
+uniform float uWindStrength,uWetness;
 uniform vec4 uBoatMotion;
 uniform vec4 uFoamPatches[32];
 uniform vec4 uBoat, uBoatHull;
@@ -312,6 +312,28 @@ vec2 grad(vec2 p) {
   return vec2(fbm2(p + vec2(e, 0.0)) - a, fbm2(p + vec2(0.0, e)) - a) / e;
 }
 
+// Smooth analytic capillary slopes: directional traveling waves rather than
+// translating noise alone. Filter each octave by its screen-space footprint.
+vec2 capillarySlope(vec2 p,vec2 d,float wavelength,float phase,float slope){
+  float k=6.2831853/wavelength;
+  float f=k*dot(d,p)-sqrt(9.81*k+0.000073*k*k*k)*uTime+phase;
+  float filterWeight=1.0-smoothstep(0.8,3.0,fwidth(k*dot(d,p)));
+  return d*(cos(f)*slope*filterWeight);
+}
+float waterFresnel(float cosI){
+  // Unpolarized dielectric reflectance, air to seawater (IOR ~1.333).
+  float c=clamp(cosI,0.001,1.0),n=1.333;
+  float ct=sqrt(max(0.0,1.0-(1.0-c*c)/(n*n)));
+  float rs=(c-n*ct)/(c+n*ct),rp=(n*c-ct)/(n*c+ct);
+  return 0.5*(rs*rs+rp*rp);
+}
+vec3 reflectedSky(vec3 r){
+  // Facets reflecting below the horizon receive dark ocean radiance,
+  // not a mirrored copy of the bright sky.
+  vec3 above=skyColor(normalize(vec3(r.x,max(0.005,r.y),r.z)));
+  vec3 below=vec3(0.009,0.034,0.045)*(0.15+0.85*dayFactor());
+  return mix(below,above,smoothstep(-0.075,0.035,r.y));
+}
 void main() {
   vec2 bp = vWorld.xz - uBoat.xy;
   float ch = cos(uBoat.z), sh = sin(uBoat.z);
@@ -337,7 +359,14 @@ void main() {
   vec2 g2 = grad(p * 1.85 - vec2(uWind.y, -uWind.x) * uTime * 0.34);
   vec2 g3=grad(p*5.2+uWind*uTime*0.73);
   float detail=mix(0.15,1.25,clamp(uWindStrength/2.0,0.0,1.0));
-  vec3 N = normalize(vN + vec3(g1.x * 0.1 + g2.x * 0.06+g3.x*0.025, 0.0, g1.y * 0.1 + g2.y * 0.06+g3.y*0.025) * fade*detail);
+  vec2 crossWind=vec2(-uWind.y,uWind.x);
+  vec2 cap=capillarySlope(p,uWind,0.85,0.7,0.058)
+    +capillarySlope(p,normalize(uWind+crossWind*0.43),0.37,2.4,0.036)
+    +capillarySlope(p,normalize(uWind-crossWind*0.8),0.16,4.1,0.021);
+  vec2 oldSlope=g1*0.1+g2*0.06+g3*0.025;
+  vec2 wetSlope=g1*0.055+g2*0.035+cap;
+  vec2 slope=mix(oldSlope,wetSlope,uWetness)*fade*detail;
+  vec3 N = normalize(vN + vec3(-slope.x,0.0,-slope.y));
 
   // Raindrop rings
   if (uRain > 0.01) {
@@ -371,10 +400,11 @@ void main() {
   vec3 L = normalize(mix(normalize(uMoon), normalize(uSun), sunUp));
 
   float ndv = clamp(dot(N, V), 0.02, 1.0);
-  float fres = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+  float fres = mix(0.02+0.98*pow(1.0-ndv,5.0),waterFresnel(ndv),uWetness);
   vec3 R = reflect(-V, N);
-  R.y = abs(R.y);
-  vec3 refl = skyColor(R);
+  vec3 refl = reflectedSky(R);
+  // Keep brighter reflections at glancing angles without whitening the water body.
+  refl *= mix(1.0,1.12,uWetness);
 
   // Deeper pelagic water color with subtle clarity & subsurface scattering near crests
   float hn = clamp(vH / (2.2 * uAmp + 3.2 * uBig + 0.001) + 0.5, 0.0, 1.0);
@@ -383,9 +413,13 @@ void main() {
   float opticalDepth=0.5+2.5*(1.0-hn)+1.8*(1.0-ndv);
   vec3 transmission=exp(-vec3(1.15,0.38,0.18)*opticalDepth);
   vec3 body = (deepCol + shallowTint*transmission*0.62) * (0.14 + 0.86 * dy);
+  vec3 wetBody=(vec3(0.004,0.027,0.040)+vec3(0.008,0.085,0.10)*transmission)*(0.14+0.86*dy);
+  body=mix(body,wetBody,uWetness);
 
   float sss = pow(clamp(dot(V, -L + N * 0.35) * 0.5 + 0.5, 0.0, 1.0), 4.0) * smoothstep(0.5, 0.85, hn);
-  body += vec3(0.03, 0.28, 0.24) * sss * dy * 1.65;
+  float backlight=max(0.0,dot(V,-L));
+  float thinCrest=smoothstep(0.08,0.40,vJ)*pow(backlight,2.0);
+  body += mix(vec3(0.03,0.28,0.24)*sss*1.65,vec3(0.022,0.20,0.15)*(sss*.85+thinCrest*.65),uWetness)*dy;
 
   vec3 col = mix(body, refl, fres);
 
@@ -394,13 +428,17 @@ void main() {
   float ndh = max(dot(N, H), 0.0);
   float F2 = 0.02 + 0.98 * pow(1.0 - max(dot(H, V), 0.0), 5.0);
   float rough=mix(0.035,0.22,clamp(uWindStrength/2.5,0.0,1.0));
-  float a2=rough*rough;
+  float wetRough=mix(0.045,0.115,clamp(uWindStrength/2.5,0.0,1.0));
+  rough=mix(rough,wetRough,uWetness);
+  // Broaden subpixel glints to reduce flicker at distance.
+  float normalVariance=dot(dFdx(N),dFdx(N))+dot(dFdy(N),dFdy(N));
+  float a2=clamp(rough*rough+normalVariance*0.16,0.0016,0.18);
   float denom=ndh*ndh*(a2-1.0)+1.0;
   float D=a2/max(0.0001,3.14159*denom*denom);
   float ndl=max(dot(N,L),0.0);
   float k=rough*0.5;
   float G=ndv/(ndv*(1.0-k)+k)*ndl/max(0.001,ndl*(1.0-k)+k);
-  col += sc*min(18.0,D*G*F2/max(0.08,4.0*ndv))*0.65;
+  col += sc*min(18.0,D*G*F2/max(0.08,4.0*ndv))*mix(0.65,0.92,uWetness);
   col += vec3(0.09,0.14,0.24)*uFlash;
 
   // Warm boat deck-lamp reflection on nearby water (huge at dusk/night)
@@ -426,7 +464,11 @@ void main() {
   float foam = max(crestFoam, trailFoam*mix(0.3,1.0,smoothstep(0.3,0.65,lace))) * (1.0 - smoothstep(220.0, 580.0, dist) * 0.55);
   if(dist<160.0){for(int i=0;i<32;i++){vec4 fp=uFoamPatches[i];if(fp.w>0.0){float d=length(vWorld.xz-fp.xy);float mask=(1.0-smoothstep(fp.z*0.25,fp.z,d))*fp.w;foam=max(foam,mask*smoothstep(0.32,0.68,lace)*0.65);}}}
   vec3 foamCol = mix(vec3(0.48,0.62,0.68),vec3(0.94,0.97,0.98),clamp(fn*0.65+crestFoam*0.5,0.0,1.0)) * (0.06 + 0.85 * dy * (0.5 + 0.5 * max(L.y, 0.0)))+vec3(0.2,0.27,0.4)*uFlash;
-  col = mix(col, foamCol, foam * 0.9);
+  // Thin wet foam keeps a reflective film; dense aerated foam remains diffuse.
+  float foamCoverage=clamp(foam,0.0,1.0);
+  float wetFilm=foamCoverage*(1.0-foamCoverage)*uWetness;
+  vec3 wetFoam=mix(foamCol,col,wetFilm*1.25);
+  col = mix(col, wetFoam, foamCoverage * 0.9);
 
   // Hull waterline foam & wake
   float bfoam = 0.0;

@@ -133,6 +133,7 @@ function applyQuality(level){
 }
 $("waveModel").onchange=e=>ocean.setWaveModel(e.target.value);
 ocean.setWaveModel($("waveModel").value);
+$("wetness").oninput=e=>ocean.uniforms.uWetness.value=+e.target.value;
 $("windHeading").oninput=e=>{const a=+e.target.value*Math.PI/180;ocean.uniforms.uWind.value.set(Math.cos(a),Math.sin(a));};
 $("quality").onchange=e=>{qualityMode=e.target.value;slowWindows=fastWindows=0;applyQuality(qualityMode==="auto"?"medium":qualityMode);if(qualityMode!=="auto"){pr=maxPR;renderer.setPixelRatio(pr);resize();}};
 
@@ -277,7 +278,7 @@ function moveWorkshopControls(ids,destination){for(const id of ids){const label=
 function setWorkshop(open){
  if(open===workshopOpen)return;
  workshopOpen=open;document.body.classList.toggle("workshop-active",open);$("workshop").hidden=!open;
- if(open){document.body.classList.remove("immersive");$("restoreUi").hidden=true;moveWorkshopControls(["waveModel","seaPreset","amp","big","chop","quality"],"workshopWaveControls");moveWorkshopControls(["wx","sun","windHeading","spd","lightning"],"workshopAtmosphere");$("calibration").checked=true;$("calibration").dispatchEvent(new Event("change"));workshopTime=0;$("workshopPause").checked=false;applyLab();gauge.visible=$("workshopGauge").checked; $("closeWorkshop").focus();}
+ if(open){document.body.classList.remove("immersive");$("restoreUi").hidden=true;moveWorkshopControls(["waveModel","seaPreset","amp","big","chop","quality"],"workshopWaveControls");moveWorkshopControls(["wx","sun","windHeading","spd","lightning","wetness"],"workshopAtmosphere");$("calibration").checked=true;$("calibration").dispatchEvent(new Event("change"));workshopTime=0;$("workshopPause").checked=false;applyLab();gauge.visible=$("workshopGauge").checked; $("closeWorkshop").focus();}
  else{if(labModes){ocean.setLab(null,boat.state.x,boat.state.z);labModes=null;}for(const [label,marker] of movedControls)marker.replaceWith(label);movedControls.length=0;$("calibration").checked=false;$("calibration").dispatchEvent(new Event("change"));$("workshopPause").checked=false;$("openWorkshop").focus();}
 }
 $("openWorkshop").onclick=()=>setWorkshop(true);
