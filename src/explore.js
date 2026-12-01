@@ -1,7 +1,8 @@
+import {starfishGeometry,urchinGeometry} from './marineAssets.js?v=0.2.11';
 import * as THREE from 'three';
 import {createOceanSystem} from './ocean.js';
 import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js?v=0.2.9';
-const VERSION='0.2.10';
+const VERSION='0.2.11';
 const $=id=>document.getElementById(id),canvas=$('c');
 $('version').textContent=' / v'+VERSION;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,stencil:true});
@@ -146,13 +147,15 @@ const reefAssets=[
  [grassGeometry(),new THREE.MeshStandardMaterial({color:0x526c36,side:THREE.DoubleSide,roughness:.9})],
  [new THREE.SphereGeometry(.35,24,16),new THREE.MeshStandardMaterial({color:0xa77945,roughness:.94})],
  [anemoneGeometry(),new THREE.MeshStandardMaterial({color:0xa46c61,roughness:.8})],
- [habitatAssets.rock[0],habitatAssets.rock[1]]
+ [habitatAssets.rock[0],habitatAssets.rock[1]],
+ [starfishGeometry(),new THREE.MeshStandardMaterial({color:0xb66a38,roughness:.9,side:THREE.DoubleSide})],
+ [urchinGeometry(),new THREE.MeshStandardMaterial({color:0x493044,roughness:.85})]
 ];
 function populateReef(group,i,j){
  if(Math.abs(i)>1||Math.abs(j)>1)return;
- const buckets=[[],[],[],[]],obj=new THREE.Object3D(),color=new THREE.Color();
+ const buckets=[[],[],[],[],[],[]],obj=new THREE.Object3D(),color=new THREE.Color();
  for(let k=0;k<28;k++){const cx=(i+hash(i*97+k,j,seed+90))*size,cz=(j+hash(i,j*97+k,seed+91))*size;if(Math.hypot(cx,cz)>145)continue;
- const type=Math.floor(hash(k+i*29,j,seed+92)*4),count=type===0?36:type===3?8:14;
+ const type=Math.floor(hash(k+i*29,j,seed+92)*6),count=type===0?36:type===3?8:14;
  for(let n=0;n<count;n++){const a=hash(k*41+n,i,seed+93)*6.283,r=6*Math.sqrt(hash(k*41+n,j,seed+94)),x=cx+Math.cos(a)*r,z=cz+Math.sin(a)*r,y=floorHeight(x,z,seed);if(y< -65)continue;buckets[type].push({x,y,z,s:.5+hash(k*41+n,i+j,seed+95)*1.3,a});}}
  buckets.forEach((items,type)=>{if(!items.length)return;const [g,m]=reefAssets[type],mesh=new THREE.InstancedMesh(g,m,items.length);items.forEach((o,k)=>{obj.position.set(o.x,o.y+(type===1?.12*o.s:type===2?.08*o.s:0),o.z);obj.scale.set(o.s,o.s*(type===1?.65:1),o.s);obj.rotation.set(0,o.a,0);obj.updateMatrix();mesh.setMatrixAt(k,obj.matrix);color.setScalar(.65+.35*hash(k,i+j,seed+96));mesh.setColorAt(k,color);});group.add(mesh);});
 }
