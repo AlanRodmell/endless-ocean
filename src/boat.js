@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { immersionForce, signedDrag } from "./hydrodynamics.js";
 import {
   BOAT_DIMS,
   DECK_BOUNDS,
@@ -264,7 +265,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
         nXSum = 0,
         nYSum = 0,
         nZSum = 0;
-      let forceY=0,pitchMoment=0,rollMoment=0,yawTorqueSum=0;
+      let forceY=0,pitchMoment=0,rollMoment=0,yawTorqueSum=0,wetFraction=0;
 
       for (let i = 0; i < SAMPLE_PTS.length; i++) {
         const [lx, lz] = SAMPLE_PTS[i];
@@ -289,9 +290,8 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
         const pointVy=s.vy-Math.cos(s.pitch)*s.vp*lz+Math.cos(s.roll)*s.vr*lx;
         const depth=draft+draftOffset+wf.h-pointY;
         const ratio=Math.max(0,Math.min(2.6,depth/draft));
-        const buoyancy=9.81*ratio;
-        const damping=ratio>0?Math.max(-buoyancy,Math.min(12,(wf.vy-pointVy)*2.0*Math.min(1,ratio))):0;
-        const force=(buoyancy+damping)/SAMPLE_PTS.length;
+        wetFraction+=Math.min(1,ratio)/SAMPLE_PTS.length;
+        const force=immersionForce(depth,draft,wf.vy-pointVy)/SAMPLE_PTS.length;
         forceY+=force;pitchMoment-=lz*force;rollMoment+=lx*force;
 
         const localSway = wf.vx * rx + wf.vz * rz;
@@ -327,7 +327,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
       }
 
       const ap=pitchMoment/inertiaPitch-s.vp*0.3;
-      const ar=rollMoment/inertiaRoll-s.vr*0.5+listBias*0.9-s.vh*Math.abs(s.spd)*0.03;
+      const ar=rollMoment/inertiaRoll-s.vr*(0.35+0.28*Math.abs(s.vr))+listBias*0.9-s.vh*Math.abs(s.spd)*0.03;
 
       s.vy += ay * hdt;
       s.vp += ap * hdt;
@@ -346,12 +346,12 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
 
       const accelSurge =
         (s.spd - surgeV) * (engineCap > 0 || input.towTarget ? 1.25 : 0.26) +
-        (waterSurge - surgeV) * 0.85 +
+        signedDrag(waterSurge-surgeV,0.55,0.08)*wetFraction +
         windSurge +
-        slopeSurge -
+        slopeSurge*wetFraction -
         surgeV * 0.06;
       const accelSway =
-        (waterSway - swayV) * 2.5 + windSway + slopeSway - swayV * 0.18;
+        signedDrag(waterSway-swayV,1.5,0.22)*wetFraction + windSway + slopeSway*wetFraction - swayV * 0.18;
 
       const newSurge = surgeV + accelSurge * hdt;
       const newSway = swayV + accelSway * hdt;
@@ -446,7 +446,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
     const cs = Math.cos(s.h);
     const netSpeed = Math.hypot(s.vx, s.vz);
     wakeT += dt;
-    if (wakeT > 0.1 && netSpeed > 0.7) {
+    if (wakeT > 0.1 && netSpeed > 0.7 && Math.abs(s.throttle)>0.08) {
       wakeT = 0;
       wake.unshift({
         x: s.x + sn * (L * 0.48),
@@ -455,7 +455,8 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
       });
     }
     for (let i = wake.length - 1; i >= 0; i--) {
-      wake[i].l -= dt * 0.24;
+      wake[i].l -= dt * 0.15;
+      wake[i].x+=windX*dt*0.08;wake[i].z+=windZ*dt*0.08;
       if (wake[i].l <= 0) wake.splice(i, 1);
     }
     if (wake.length > 24) wake.length = 24;
@@ -486,6 +487,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
         ocean.spawnRipple(bowX, bowZ, 5.8 + s.slam * 3.0);
       }
 
+      const bowSurface=ocean.getWaveHeight(bowX,bowZ);
       for (let i = 0; i < count; i++) {
         // Fan sheets outward from both port and starboard bow flares
         const side = i % 2 === 0 ? 1 : -1;
@@ -493,7 +495,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
         const along = (Math.random() - 0.35) * 3.8;
         emitSpray(
           bowX + cs * side * (1.2 + Math.random() * 0.8) + sn * along,
-          ocean.getWaveHeight(bowX,bowZ)+0.15+Math.random()*0.35,
+          bowSurface+0.15+Math.random()*0.35,
           bowZ - sn * side * (1.2 + Math.random() * 0.8) + cs * along,
           s.vx * 0.35 + cs * side * (2.6 + Math.random() * 4.2 * s.slam) + windX * 1.2,
           2.8 + Math.random() * 5.2 * s.slam,

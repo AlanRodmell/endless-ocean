@@ -294,7 +294,8 @@ function frame(now) {
   ocean.uniforms.uRain.value = wxNow[2];
   ocean.uniforms.uWindStrength.value=windSpeed*(0.6+wxNow[2]*0.6);
   flash*=Math.exp(-dt*13);
-  if(wxNow[2]>0.85 && wxNow[0]>0.94){stormClock-=dt;if(stormClock<=0){flash=0.65+Math.random()*0.35;thunderDelay=1+Math.random()*5;stormClock=12+Math.random()*25;}}
+  if(!$('lightning').checked){flash=0;thunderDelay=-1;}
+  if($('lightning').checked && wxNow[2]>0.85 && wxNow[0]>0.94){stormClock-=dt;if(stormClock<=0){flash=0.65+Math.random()*0.35;thunderDelay=1+Math.random()*5;stormClock=12+Math.random()*25;}}
   if(thunderDelay>=0){thunderDelay-=dt;if(thunderDelay<0)audio.thunder();}
   ocean.uniforms.uFlash.value=flash;
 

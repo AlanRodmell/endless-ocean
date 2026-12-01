@@ -66,9 +66,10 @@ vec3 moonCol() {
 
 float clouds(vec3 rd) {
   vec2 uv = rd.xz / (abs(rd.y) + 0.15) * 0.6 + vec2(uTime * 0.006, uTime * 0.002);
-  float f = noise(uv) * 0.55 + noise(uv * 2.3 + 3.0) * 0.3 + noise(uv * 5.1 + 8.0) * 0.15;
-  float lo = 0.8 - 0.55 * uCloud;
-  return smoothstep(lo, lo + 0.28, f) * smoothstep(0.0, 0.12, rd.y);
+  float broad=noise(uv*0.45+12.0);
+  float f = noise(uv) * 0.48 + noise(uv * 2.3 + 3.0) * 0.28 + noise(uv * 5.1 + 8.0) * 0.15+noise(uv*10.0-4.0)*0.09;
+  float lo = 0.8 - 0.55 * uCloud - (broad-0.5)*0.16;
+  return smoothstep(lo, lo + 0.25, f) * smoothstep(0.0, 0.085, rd.y);
 }
 
 vec3 skyColor(vec3 rd) {
@@ -95,10 +96,17 @@ vec3 skyColor(vec3 rd) {
   col += vec3(0.8, 0.85, 1.0) * step(0.9965, hash(sp)) * (0.5 + 0.5 * sin(uTime * 3.0 + hash(sp + 9.0) * 30.0)) * night * 0.6 * smoothstep(0.0, 0.1, rd.y);
 
   col = mix(col, vec3(0.35, 0.38, 0.42) * (0.04 + 0.96 * dy) * (1.0 - 0.4 * uRain), ov * 0.8);
-  col = mix(col, cc, clouds(rd) * 0.85);
+  float cloud=clouds(rd);
+  float shadow=clouds(normalize(rd+normalize(uSun)*0.045));
+  float silver=clamp((cloud-shadow)*3.0,0.0,1.0);
+  vec3 cloudShade=cc*mix(0.36,1.0,clamp(1.0-shadow*0.72+silver*0.6,0.0,1.0));
+  cloudShade+=sunCol()*silver*0.24;
+  col = mix(col,cloudShade,cloud*0.94);
+  float rainCurtain=smoothstep(0.48,0.75,noise(rd.xz*4.0+vec2(uTime*0.002,0.0)))*uRain*(1.0-smoothstep(0.02,0.24,rd.y))*smoothstep(-0.03,0.025,rd.y);
+  col=mix(col,vec3(0.17,0.20,0.24)*(0.08+0.92*dy),rainCurtain*0.65);
 
   vec3 fc = vec3(0.55, 0.6, 0.65) * (0.06 + 0.94 * dy) * (1.0 - 0.4 * uRain);
-  return mix(col, fc, uFogK * (1.0 - smoothstep(0.0, 0.6, rd.y) * (1.0 - 0.45 * uFogK))) + vec3(0.52,0.65,0.95)*uFlash*(0.25+0.75*clouds(rd));
+  return mix(col, fc, uFogK * (1.0 - smoothstep(0.0, 0.6, rd.y) * (1.0 - 0.45 * uFogK))) + vec3(0.52,0.65,0.95)*uFlash*(0.25+0.75*cloud);
 }
 
 float fogFactor(float dist) {
@@ -390,11 +398,13 @@ void main() {
   float zTrail = vTrailJ;
   float fn = noise(p * 1.3 + vec2(3.0, uTime * 0.08)) * 0.6 + noise(p * 3.1 - uTime * 0.16) * 0.4;
   float crestFoam = smoothstep(0.22, 0.52, z + (fn - 0.5) * 0.08);
+  float crestRidges=smoothstep(0.28,0.5,z)*smoothstep(0.28,0.62,fn);
+  crestFoam=max(crestFoam,crestRidges*0.9);
   float trailFoam = smoothstep(0.26, 0.56, zTrail + (fn - 0.5) * 0.08) * 0.42;
   float lace=fbm2(p*2.8-uWind*uTime*0.14);
   float foam = max(crestFoam, trailFoam*mix(0.3,1.0,smoothstep(0.3,0.65,lace))) * (1.0 - smoothstep(220.0, 580.0, dist) * 0.55);
   if(dist<160.0){for(int i=0;i<32;i++){vec4 fp=uFoamPatches[i];if(fp.w>0.0){float d=length(vWorld.xz-fp.xy);float mask=(1.0-smoothstep(fp.z*0.25,fp.z,d))*fp.w;foam=max(foam,mask*smoothstep(0.32,0.68,lace)*0.65);}}}
-  vec3 foamCol = vec3(0.88, 0.93, 0.96) * (0.06 + 0.85 * dy * (0.5 + 0.5 * max(L.y, 0.0)));
+  vec3 foamCol = mix(vec3(0.48,0.62,0.68),vec3(0.94,0.97,0.98),clamp(fn*0.65+crestFoam*0.5,0.0,1.0)) * (0.06 + 0.85 * dy * (0.5 + 0.5 * max(L.y, 0.0)))+vec3(0.2,0.27,0.4)*uFlash;
   col = mix(col, foamCol, foam * 0.9);
 
   // Hull waterline foam & wake
@@ -570,6 +580,8 @@ void main() {
   function rebaseOrigin(dx, dz) {
     uniforms.uOrigin.value.x += dx;
     uniforms.uOrigin.value.y += dz;
+    uniforms.uFocus.value.x-=dx;uniforms.uFocus.value.y-=dz;
+    uniforms.uOff.value.x-=dx;uniforms.uOff.value.y-=dz;
     for(const fp of uniforms.uFoamPatches.value){fp.x-=dx;fp.y-=dz;}
     for (let i = 0; i < WAVE_COUNT; i++) {
       const w = waves[i];
