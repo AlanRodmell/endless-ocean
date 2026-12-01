@@ -168,6 +168,7 @@ export function createOceanSystem() {
     uRain: { value: 0 },
     uFlash: {value:0},
     uWindStrength:{value:1},
+    uFoamPatches:{value:Array.from({length:32},()=>new THREE.Vector4(0,0,0,0))},
     uBoatMotion:{value:new THREE.Vector4()},
     uRot: { value: new THREE.Vector2(1, 0) },
     uWind: { value: new THREE.Vector2(Math.cos(WIND_ANGLE), Math.sin(WIND_ANGLE)) },
@@ -263,6 +264,7 @@ uniform float uAmp, uChop, uBig;
 uniform vec2 uWind, uOrigin;
 uniform float uWindStrength;
 uniform vec4 uBoatMotion;
+uniform vec4 uFoamPatches[32];
 uniform vec4 uBoat, uBoatHull;
 uniform vec3 uWake[24];
 uniform vec4 uRipples[${RIPPLE_COUNT}];
@@ -391,6 +393,7 @@ void main() {
   float trailFoam = smoothstep(0.26, 0.56, zTrail + (fn - 0.5) * 0.08) * 0.42;
   float lace=fbm2(p*2.8-uWind*uTime*0.14);
   float foam = max(crestFoam, trailFoam*mix(0.3,1.0,smoothstep(0.3,0.65,lace))) * (1.0 - smoothstep(220.0, 580.0, dist) * 0.55);
+  if(dist<160.0){for(int i=0;i<32;i++){vec4 fp=uFoamPatches[i];if(fp.w>0.0){float d=length(vWorld.xz-fp.xy);float mask=(1.0-smoothstep(fp.z*0.25,fp.z,d))*fp.w;foam=max(foam,mask*smoothstep(0.32,0.68,lace)*0.65);}}}
   vec3 foamCol = vec3(0.88, 0.93, 0.96) * (0.06 + 0.85 * dy * (0.5 + 0.5 * max(L.y, 0.0)));
   col = mix(col, foamCol, foam * 0.9);
 
@@ -428,23 +431,26 @@ void main() {
   });
 
   // ---- Snapped non-uniform ocean mesh ----
-  const R = 700;
-  const SEG = 300;
-  const geo = new THREE.PlaneGeometry(2, 2, SEG, SEG).rotateX(-Math.PI / 2);
-  const pa = geo.attributes.position;
-  for (let i = 0; i < pa.count; i++) {
-    const u = pa.getX(i);
-    const v = pa.getZ(i);
-    pa.setX(i, R * (0.16 * u + 0.84 * u * Math.abs(u)));
-    pa.setZ(i, R * (0.16 * v + 0.84 * v * Math.abs(v)));
+  const R=700;
+  const geometries=new Map();
+  let GRID_SNAP=0.7;
+  function geometryFor(quality){
+    if(geometries.has(quality))return geometries.get(quality);
+    const seg=quality==="low"?180:quality==="high"?380:280;
+    const center=quality==="high"?0.11:quality==="low"?0.22:0.16;
+    const geo=new THREE.PlaneGeometry(2,2,seg,seg).rotateX(-Math.PI/2);
+    const pa=geo.attributes.position;
+    for(let i=0;i<pa.count;i++){const u=pa.getX(i),v=pa.getZ(i);pa.setX(i,R*(center*u+(1-center)*u*Math.abs(u)));pa.setZ(i,R*(center*v+(1-center)*v*Math.abs(v)));}
+    const item={geo,snap:2*center*R/seg};geometries.set(quality,item);return item;
   }
-  const mesh = new THREE.Mesh(geo, waterMat);
-  mesh.frustumCulled = false;
-  mesh.renderOrder = 2;
-
-  // Grid snap quantum (~cell spacing near center: 2 * 0.28 * 700 / 280 = 1.4m)
-  const GRID_SNAP = (2 * 0.16 * R) / SEG;
-
+  const initial=geometryFor("medium");GRID_SNAP=initial.snap;
+  const mesh=new THREE.Mesh(initial.geo,waterMat);
+  mesh.frustumCulled=false;mesh.renderOrder=2;
+  let quality="medium";
+  function setQuality(next){if(next===quality||!["low","medium","high"].includes(next))return;const item=geometryFor(next);mesh.geometry=item.geo;GRID_SNAP=item.snap;quality=next;if(next==="low")for(const fp of uniforms.uFoamPatches.value)fp.w=0;}
+  let foamClock=0,foamCursor=0,foamSeed=123456;
+  const foamRandom=()=>{foamSeed=(Math.imul(1664525,foamSeed)+1013904223)>>>0;return foamSeed/4294967296;};
+  const foamSample={h:0,nx:0,ny:1,nz:0,vx:0,vy:0,vz:0,compression:0};
   // ---- Sky Dome ----
   const skyMat = new THREE.ShaderMaterial({
     uniforms: {
@@ -545,6 +551,12 @@ void main() {
       uPhase[i] = w.phase;
     }
 
+    // Near-field foam parcels persist after formation and follow local flow.
+    if(quality!=="low"){
+      for(const fp of uniforms.uFoamPatches.value){if(fp.w<=0)continue;const f=sampleWaveField(fp.x,fp.y,foamSample,1);fp.x+=(f.vx*0.45+uniforms.uWind.value.x*0.15)*dtWave;fp.y+=(f.vz*0.45+uniforms.uWind.value.y*0.15)*dtWave;fp.z+=dtWave*0.28;fp.w=Math.max(0,fp.w-dtWave*0.14);}
+      foamClock+=dtWave;
+      if(foamClock>=0.12){foamClock=0;for(let i=0;i<8;i++){const angle=foamRandom()*TWO_PI,r=8+foamRandom()*65,x=focusX+Math.cos(angle)*r,z=focusZ+Math.sin(angle)*r;const f=sampleWaveField(x,z,foamSample,2);if(f.compression>0.24){uniforms.uFoamPatches.value[foamCursor].set(x,z,1+foamRandom()*2,Math.min(1,f.compression*1.8));foamCursor=(foamCursor+1)%32;}}}
+    }
     // Advance active ripples
     for (let i = 0; i < RIPPLE_COUNT; i++) {
       const rp = uRipples[i];
@@ -558,6 +570,7 @@ void main() {
   function rebaseOrigin(dx, dz) {
     uniforms.uOrigin.value.x += dx;
     uniforms.uOrigin.value.y += dz;
+    for(const fp of uniforms.uFoamPatches.value){fp.x-=dx;fp.y-=dz;}
     for (let i = 0; i < WAVE_COUNT; i++) {
       const w = waves[i];
       // p_new = p_old - (dx, dz) => k*dot(d, p_old) - phase_old = k*dot(d, p_new) - (phase_old - k*dot(d, (dx, dz)))
@@ -607,7 +620,7 @@ void main() {
       pz = z - oz;
     }
 
-    let txX=1,txY=0,txZ=0,tzX=0,tzY=0,tzZ=1;
+    let txX=1,txY=0,txZ=0,tzX=0,tzY=0,tzZ=1,compression=0;
     let h = 0,
       vx = 0,
       vy = 0,
@@ -622,6 +635,7 @@ void main() {
       const s = Math.sin(f);
       const c = Math.cos(f);
       h += a * s;
+      compression+=ch*ka*s;
       txX-=ch*ka*s*w.dx*w.dx;txY+=ka*c*w.dx;txZ-=ch*ka*s*w.dx*w.dz;
       tzX-=ch*ka*s*w.dx*w.dz;tzY+=ka*c*w.dz;tzZ-=ch*ka*s*w.dz*w.dz;
       vx += w.dx * ch * a * w.omega * s;
@@ -638,6 +652,7 @@ void main() {
     out.vx = vx;
     out.vy = vy;
     out.vz = vz;
+    out.compression=compression;
     return out;
   }
 
@@ -661,5 +676,6 @@ void main() {
     sampleWaveField,
     getWaveHeight,
     limitChop,
+    setQuality,
   };
 }

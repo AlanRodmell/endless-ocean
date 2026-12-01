@@ -25,7 +25,8 @@ if (!renderer) {
   throw new Error("no webgl");
 }
 
-const maxPR = Math.min(window.devicePixelRatio || 1, 1.5);
+let maxPR = Math.min(window.devicePixelRatio || 1, 1.5);
+let qualityMode='auto',activeQuality='medium',slowWindows=0,fastWindows=0;
 let pr = maxPR;
 renderer.setPixelRatio(pr);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -104,10 +105,11 @@ function refreshEnvironment() {
 // ---- Ocean observation cameras ----
 const CAM_PRESETS = {rail:{dist:18.5,pitch:0.21,lookY:2.5},idle:{dist:42,pitch:0.24,lookY:2.2},sea:{dist:105,pitch:0.29,lookY:2},water:{dist:32,pitch:0.02,lookY:0.2}};
 let camPreset="idle", onDeck=false, cinematic=false, yaw=0.68, pitch=0.24, targetPitch=pitch, dist=42, targetDist=dist, lookY=2.2;
-const camTarget=new THREE.Vector3(), deckPos=new THREE.Vector3(), deckLook=new THREE.Vector3();
+const camTarget=new THREE.Vector3(), deckPos=new THREE.Vector3(), deckLook=new THREE.Vector3(), deckDir=new THREE.Vector3(), viewDir=new THREE.Vector3(), deckUp=new THREE.Vector3(), worldUp=new THREE.Vector3(0,1,0);
+let cameraReset=true;
 let deckYaw=0, deckPitch=0, pointer=null;
 let waypoint=null;
-function setOnDeck(active){onDeck=active; cinematic=false; $("toDeckBtn").classList.toggle("active",active); $("toDeckBtn").textContent=active?"Leave deck":"Onboard view"; $("cinematicBtn").classList.remove("active");}
+function setOnDeck(active){cameraReset=true;onDeck=active; cinematic=false; $("toDeckBtn").classList.toggle("active",active); $("toDeckBtn").textContent=active?"Leave deck":"Onboard view"; $("cinematicBtn").classList.remove("active");}
 function setCameraPreset(name){const p=CAM_PRESETS[name];if(!p)return;setOnDeck(false);camPreset=name;targetDist=p.dist;targetPitch=p.pitch;lookY=p.lookY;document.querySelectorAll("[data-cam]").forEach(el=>el.classList.toggle("active",el.dataset.cam===name));}
 canvas.addEventListener("pointerdown",e=>{if(pointer)return;pointer={id:e.pointerId,x:e.clientX,y:e.clientY};canvas.setPointerCapture(e.pointerId);});
 canvas.addEventListener("pointermove",e=>{if(!pointer||pointer.id!==e.pointerId)return;let dx=e.clientX-pointer.x,dy=e.clientY-pointer.y;pointer.x=e.clientX;pointer.y=e.clientY;if(onDeck){deckYaw-=dx*0.005;deckPitch=THREE.MathUtils.clamp(deckPitch-dy*0.004,-0.65,0.65);}else{yaw-=dx*0.005;targetPitch=THREE.MathUtils.clamp(targetPitch+dy*0.004,-0.03,1.3);}});
@@ -122,6 +124,14 @@ $("restoreUi").onclick=toggleImmersion;
 $("immersiveBtn").onclick=toggleImmersion;
 $("cinematicBtn").onclick=()=>{const next=!cinematic;setOnDeck(false);cinematic=next;$("cinematicBtn").classList.toggle("active",next);};
 $("camWater").onclick=()=>setCameraPreset("water");
+function applyQuality(level){
+  activeQuality=level;ocean.setQuality(level);
+  maxPR=Math.min(window.devicePixelRatio||1,level==="low"?1:level==="high"?2:1.5);
+  pr=Math.min(pr,maxPR);renderer.setPixelRatio(pr);
+  renderer.shadowMap.enabled=level!=="low";
+  resize();
+}
+$("quality").onchange=e=>{qualityMode=e.target.value;slowWindows=fastWindows=0;applyQuality(qualityMode==="auto"?"medium":qualityMode);if(qualityMode!=="auto"){pr=maxPR;renderer.setPixelRatio(pr);resize();}};
 
 // ---- Weather & Time-of-Day ----
 const WEATHER = {
@@ -268,7 +278,8 @@ let acc = 0;
 let cnt = 0;
 
 function frame(now) {
-  const dt = Math.min((now - last) / 1000, 0.1);
+  const wallDt=Math.max(0.0001,(now-last)/1000);
+  const dt = Math.min(wallDt, 0.1);
   last = now;
 
   if (cycSpd > 0) {
@@ -301,7 +312,7 @@ function frame(now) {
 
   envDirtyTimer -= dt;
   if (envDirtyTimer <= 0) {
-    envDirtyTimer = 1.5;
+    envDirtyTimer = activeQuality==='low'?6:activeQuality==='high'?1.5:3;
     refreshEnvironment();
   }
 
@@ -330,6 +341,7 @@ function frame(now) {
     ocean.rebaseOrigin(rx, rz);
     camTarget.x -= rx;
     camTarget.z -= rz;
+    camera.position.x-=rx;camera.position.z-=rz;
     if (waypoint) {
       waypoint.x -= rx;
       waypoint.z -= rz;
@@ -346,9 +358,15 @@ function frame(now) {
   if(onDeck){
     boat.root.updateMatrixWorld(true);
     deckPos.set(0,DECK_BOUNDS.floorY+1.65,9.3);
-    deckLook.copy(deckPos).add(new THREE.Vector3(Math.sin(deckYaw)*Math.cos(deckPitch)*20,Math.sin(deckPitch)*20,Math.cos(deckYaw)*Math.cos(deckPitch)*20));
+    const comfort=+$("comfort").value;
+    deckDir.set(Math.sin(deckYaw)*Math.cos(deckPitch),Math.sin(deckPitch),Math.cos(deckYaw)*Math.cos(deckPitch));
+    deckLook.copy(deckPos).addScaledVector(deckDir,20);
     boat.hullGroup.localToWorld(deckPos);boat.hullGroup.localToWorld(deckLook);
-    camera.position.copy(deckPos);camera.up.set(0,1,0);camera.lookAt(deckLook);
+    deckDir.copy(deckLook).sub(deckPos).normalize();
+    viewDir.set(Math.sin(deckYaw+boat.state.h)*Math.cos(deckPitch),Math.sin(deckPitch),Math.cos(deckYaw+boat.state.h)*Math.cos(deckPitch));
+    deckDir.lerp(viewDir,comfort).normalize();
+    deckUp.set(0,1,0).transformDirection(boat.hullGroup.matrixWorld).lerp(worldUp,comfort).normalize();
+    camera.position.copy(deckPos);camera.up.copy(deckUp);camera.lookAt(deckLook.copy(deckPos).addScaledVector(deckDir,20));cameraReset=false;
   }else{
     if(cinematic)yaw+=dt*0.025;
     const k=1-Math.exp(-dt*4);
@@ -399,7 +417,7 @@ function frame(now) {
   renderer.render(scene, camera);
 
   // HUD & Adaptive Resolution
-  acc += dt;
+  acc += wallDt;
   cnt++;
   if (cnt % 6 === 0) {
     const kts = Math.hypot(boat.state.vx, boat.state.vz) * 1.944;
@@ -417,16 +435,12 @@ function frame(now) {
   }
   if (cnt === 45) {
     const avg = acc / cnt;
-    if (avg > 0.024 && pr > 0.75) {
-      pr = Math.max(0.75, pr - 0.25);
-      renderer.setPixelRatio(pr);
-      resize();
-    } else if (avg < 0.0125 && pr < maxPR) {
-      pr = Math.min(maxPR, pr + 0.25);
-      renderer.setPixelRatio(pr);
-      resize();
+    if(qualityMode==="auto"){
+      if(avg>0.027){slowWindows++;fastWindows=0;}else if(avg<0.015){fastWindows++;slowWindows=0;}else{slowWindows=fastWindows=0;}
+      if(slowWindows>=3){slowWindows=0;if(pr>0.75){pr=Math.max(0.75,pr-0.15);renderer.setPixelRatio(pr);resize();}else if(activeQuality!=="low")applyQuality(activeQuality==="high"?"medium":"low");}
+      if(fastWindows>=8){fastWindows=0;if(pr<maxPR){pr=Math.min(maxPR,pr+0.1);renderer.setPixelRatio(pr);resize();}else if(activeQuality==="low")applyQuality("medium");}
     }
-    $("fps").textContent = `${Math.round(1 / avg)} fps · res ${pr.toFixed(2)}×`;
+    $("fps").textContent = `${Math.round(1 / avg)} fps · ${activeQuality} · res ${pr.toFixed(2)}×`;
     acc = 0;
     cnt = 0;
   }

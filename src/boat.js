@@ -114,6 +114,11 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
 
   function applySystemsVisuals() {
     hullPatchGroup.visible = systems.bilge === "patched";
+    const worn=systems.bilge==='flooded'?1:systems.bilge==='patched'?0.55:0.15;
+    mats.outerHull.color.setRGB(1-worn*0.25,1-worn*0.30,1-worn*0.35);
+    mats.outerHull.roughness=0.65+worn*0.3;
+    mats.cabinSteel.color.setRGB(1-worn*0.14,1-worn*0.18,1-worn*0.23);
+    mats.deckPlanks.roughness=0.72+worn*0.25;
     radarPivot.rotation.z = systems.radar === "broken" ? 0.26 : 0;
     smokeMat.color.setHex(systems.engine === "sputter" ? 0x2a2d30 : 0x7b8690);
     smokeMat.opacity = systems.engine === "sputter" ? 0.55 : 0.22;
