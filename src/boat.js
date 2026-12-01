@@ -49,7 +49,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
   scene.add(root);
 
   // ---- Bow Spray & Exhaust Smoke Particles (pool-based, zero GC) ----
-  const SPRAY_N = 720;
+  const SPRAY_N = 960;
   const sprayPos = new Float32Array(SPRAY_N * 3);
   const sprayVel = new Float32Array(SPRAY_N * 3);
   const sprayLife = new Float32Array(SPRAY_N);
@@ -62,9 +62,9 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
     new THREE.ShaderMaterial({
       uniforms:{uTint:{value:new THREE.Color(0xd9eef7)},uLight:{value:1},uPixelScale:{value:350}},
       transparent:true,depthWrite:false,
-      vertexShader:`attribute float aAlpha,aSize;uniform float uPixelScale;varying float vAlpha;
-      void main(){vec4 mv=modelViewMatrix*vec4(position,1.0);gl_Position=projectionMatrix*mv;gl_PointSize=clamp(aSize*uPixelScale/max(1.0,-mv.z),1.0,26.0);vAlpha=aAlpha;}`,
-      fragmentShader:`uniform vec3 uTint;uniform float uLight;varying float vAlpha;void main(){float r=length(gl_PointCoord-0.5)*2.0;float a=(1.0-smoothstep(0.1,1.0,r))*vAlpha;if(a<0.01)discard;gl_FragColor=vec4(uTint*uLight,a);}`,
+      vertexShader:`attribute float aAlpha,aSize;uniform float uPixelScale;varying float vAlpha,vSize;
+      void main(){vec4 mv=modelViewMatrix*vec4(position,1.0);gl_Position=projectionMatrix*mv;gl_PointSize=clamp(aSize*uPixelScale/max(1.0,-mv.z),1.0,26.0);vAlpha=aAlpha;vSize=aSize;}`,
+      fragmentShader:`uniform vec3 uTint;uniform float uLight;varying float vAlpha,vSize;void main(){vec2 q=gl_PointCoord-.5;float r=length(q)*2.0;float mist=smoothstep(.22,.75,vSize);float a=exp(-r*r*4.0)*(1.0-smoothstep(.75,1.0,r))*vAlpha;float shine=pow(max(0.0,1.0-length(q+vec2(.15,.17))*3.0),3.0);a*=mix(1.0,.48,mist);if(a<.008)discard;gl_FragColor=vec4(uTint*uLight*(.8+.5*shine),a);}`,
     }),
   );
   sprayPoints.frustumCulled = false;
@@ -81,7 +81,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
     sprayVel[i * 3 + 1] = vy;
     sprayVel[i * 3 + 2] = vz;
     sprayLife[i] = life;
-    spraySize[i]=0.08+Math.random()*0.36;sprayAlpha[i]=0.55;
+    spraySize[i]=Math.random()<.26?.38+Math.random()*.42:.055+Math.random()*.19;sprayAlpha[i]=0.55;
   }
 
   const SMOKE_N = 36;
@@ -558,7 +558,9 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
       if (sprayLife[i] > 0) {
         sprayLife[i] -= dt * 0.85;
         sprayAlpha[i]=Math.min(0.62,Math.max(0,sprayLife[i])*0.7);
-        sprayVel[i * 3 + 1] -= 9.8 * dt;
+        const mist=THREE.MathUtils.smoothstep(spraySize[i],.24,.8);
+        sprayVel[i * 3 + 1] -= (9.8-7.2*mist)*dt;
+        spraySize[i]+=mist*dt*.16;
         // Subtle air drag so spray billows & hangs briefly
         sprayVel[i * 3] += (windX*2-sprayVel[i*3])*dt*0.65;
         sprayVel[i * 3 + 2] += (windZ*2-sprayVel[i*3+2])*dt*0.65;

@@ -97,8 +97,10 @@ vec3 skyColor(vec3 rd) {
   col = mix(col, vec3(0.35, 0.38, 0.42) * (0.04 + 0.96 * dy) * (1.0 - 0.4 * uRain), ov * 0.8);
   float cloud=clouds(rd);
   float shadow=clouds(normalize(rd+normalize(uSun)*0.045));
+  float cloudLayer=clouds(normalize(rd+vec3(.045,.035,-.025)));
+  shadow=mix(shadow,cloudLayer,.25);
   float silver=clamp((cloud-shadow)*3.0,0.0,1.0);
-  vec3 cloudShade=cc*mix(0.36,1.0,clamp(1.0-shadow*0.72+silver*0.6,0.0,1.0));
+  vec3 cloudShade=cc*mix(0.29,1.0,clamp(1.0-shadow*0.78+silver*0.6,0.0,1.0));
   cloudShade+=sunCol()*silver*0.24;
   col = mix(col,cloudShade,cloud*0.94);
   float rainCurtain=smoothstep(0.48,0.75,noise(rd.xz*4.0+vec2(uTime*0.002,0.0)))*uRain*(1.0-smoothstep(0.02,0.24,rd.y))*smoothstep(-0.03,0.025,rd.y);
@@ -172,7 +174,7 @@ export function createOceanSystem() {
     uChop: { value: 0.75 },
     uBig: { value: 0.55 },
     uW: { value: uW },
-    uWetness:{value:0.8},uSceneReflection:{value:null},uReflectionMatrix:{value:new THREE.Matrix4()},uReflectionPlane:{value:0},uReflectionEnabled:{value:0},uHybrid:{value:1},uSpecC:{value:detailTexture},uShortOffset:{value:shortOffset},
+    uWetness:{value:0.8},uOpticsQuality:{value:1},uMicroDetail:{value:1},uFoamDetail:{value:1},uReflectionTexel:{value:new THREE.Vector2(1/512,1/288)},uSceneReflection:{value:null},uReflectionMatrix:{value:new THREE.Matrix4()},uReflectionPlane:{value:0},uReflectionEnabled:{value:0},uHybrid:{value:1},uSpecC:{value:detailTexture},uShortOffset:{value:shortOffset},
     uPhase: { value: uPhase },uLab:{value:0},uLabQ:{value:uLabQ},
     uOff: { value: new THREE.Vector2() }, // Snapped grid origin in local world space
     uOrigin: { value: new THREE.Vector2() }, // Floating-origin world accumulator for texture/noise continuity
@@ -293,7 +295,8 @@ void main() {
       `
 uniform float uAmp, uChop, uBig;
 uniform vec2 uWind, uOrigin;
-uniform float uWindStrength,uWetness,uReflectionPlane,uReflectionEnabled;
+uniform float uWindStrength,uWetness,uReflectionPlane,uReflectionEnabled,uOpticsQuality,uMicroDetail,uFoamDetail;
+uniform vec2 uReflectionTexel;
 uniform sampler2D uSceneReflection;
 uniform mat4 uReflectionMatrix;
 uniform vec4 uBoatMotion;
@@ -379,8 +382,9 @@ void main() {
   cap+=g2*.018;
   vec2 oldSlope=g1*0.1+g2*0.06+g3*0.025;
   vec2 wetSlope=g1*0.055+g2*0.035+cap;
-  vec2 slope=mix(oldSlope,wetSlope,uWetness)*fade*detail;
-  vec3 N = normalize(vN + vec3(-slope.x,0.0,-slope.y));
+  vec2 slope=mix(oldSlope,wetSlope,uWetness)*fade*detail*uMicroDetail;
+  vec3 macroN=normalize(vN);
+  vec3 N = normalize(macroN + vec3(-slope.x,0.0,-slope.y));
 
   // Raindrop rings
   if (uRain > 0.01) {
@@ -431,7 +435,9 @@ void main() {
     float nearBoat=1.0-smoothstep(12.0,42.0,length(bp));
     float planeFit=1.0-smoothstep(0.7,4.0,abs(vWorld.y-uReflectionPlane));
     float weight=edge*nearBoat*planeFit*step(0.001,projected.w)*uWetness*0.85;
-    refl=mix(refl,texture2D(uSceneReflection,clamp(uv,0.0,1.0)).rgb,weight);
+    vec2 uvSafe=clamp(uv,0.0,1.0);vec4 reflected=texture2D(uSceneReflection,uvSafe);
+    if(uOpticsQuality>0.5){vec2 tap=uReflectionTexel*(1.0+2.0*length(slope));reflected=reflected*.5+(texture2D(uSceneReflection,clamp(uvSafe+tap,0.0,1.0))+texture2D(uSceneReflection,clamp(uvSafe-tap,0.0,1.0)))*.25;}
+    refl=mix(refl,reflected.rgb,weight*reflected.a);
   }
 
   // Deeper pelagic water color with subtle clarity & subsurface scattering near crests
@@ -451,6 +457,15 @@ void main() {
   float sss = pow(clamp(dot(V, -L + N * 0.35) * 0.5 + 0.5, 0.0, 1.0), 4.0) * smoothstep(0.5, 0.85, hn);
   float backlight=max(0.0,dot(V,-L));
   float thinCrest=smoothstep(0.08,0.40,vJ)*pow(backlight,2.0);
+  // Approximate local wave masking, not a ray-traced shadow. Use macro slopes
+  // and compression so fine normals cannot create black stripe artifacts.
+  float crestMask=smoothstep(.12,.58,vJ);
+  float leeward=1.0-smoothstep(-.18,.35,dot(macroN,L));
+  float maskShadow=1.0-.32*leeward*crestMask*smoothstep(.04,.35,L.y)*(1.0-.75*uCloud);
+  float pathLength=.18+1.6*(1.0-hn)+.65*(1.0-ndv);
+  vec3 crestTransmission=exp(-vec3(1.8,.5,.25)*pathLength);
+  body+=vec3(.012,.15,.12)*crestTransmission*thinCrest*dy*.9;
+  body*=maskShadow;
   body += mix(vec3(0.03,0.28,0.24)*sss*1.65,vec3(0.022,0.20,0.15)*(sss*.85+thinCrest*.65),uWetness)*dy;
 
   vec3 col = mix(body, refl, fres);
@@ -470,7 +485,7 @@ void main() {
   float ndl=max(dot(N,L),0.0);
   float k=rough*0.5;
   float G=ndv/(ndv*(1.0-k)+k)*ndl/max(0.001,ndl*(1.0-k)+k);
-  col += sc*min(18.0,D*G*F2/max(0.08,4.0*ndv))*mix(0.65,0.92,uWetness);
+  col += sc*min(18.0,D*G*F2/max(0.08,4.0*ndv))*mix(0.65,0.92,uWetness)*maskShadow;
   col += vec3(0.09,0.14,0.24)*uFlash;
 
   // Warm boat deck-lamp reflection on nearby water (huge at dusk/night)
@@ -498,11 +513,19 @@ void main() {
   crestFoam=max(crestFoam,crestRidges*0.9);
   float trailFoam = smoothstep(0.26, 0.56, zTrail + (fn - 0.5) * 0.08) * 0.42;
   float lace=fbm2(p*2.8-uWind*uTime*0.14);
+  // Cellular foam boundaries: nearest and second-nearest random cell sites.
+  vec2 cellP=p*2.3+foamWarp*.8-uWind*uTime*.10;
+  vec2 cell=floor(cellP),local=fract(cellP);float d1=10.0,d2=10.0;
+  if(uOpticsQuality>.5 && uFoamDetail>.01 && dist<100.0){for(int iy=-1;iy<=1;iy++){for(int ix=-1;ix<=1;ix++){vec2 off=vec2(float(ix),float(iy));vec2 site=off+vec2(hash(cell+off),hash(cell+off+17.3))-.0;float d=length(site-local);if(d<d1){d2=d1;d1=d;}else{d2=min(d2,d);}}}}
+  float cellEdge=1.0-smoothstep(.025,.16,d2-d1);
+  float cellFade=(1.0-smoothstep(35.0,100.0,dist))*uFoamDetail*step(.5,uOpticsQuality);
+  lace=mix(lace,clamp(lace*.55+cellEdge*.65,0.0,1.0),cellFade);
   float foam = max(crestFoam, trailFoam*mix(0.3,1.0,smoothstep(0.3,0.65,lace))) * (1.0 - smoothstep(220.0, 580.0, dist) * 0.55);
   if(dist<160.0){for(int i=0;i<32;i++){vec4 fp=uFoamPatches[i];if(fp.w>0.0){float d=length(vWorld.xz-fp.xy);float mask=(1.0-smoothstep(fp.z*0.25,fp.z,d))*fp.w;foam=max(foam,mask*smoothstep(0.32,0.68,lace)*0.65);}}}
   vec3 foamCol = mix(vec3(0.48,0.62,0.68),vec3(0.94,0.97,0.98),clamp(fn*0.65+crestFoam*0.5,0.0,1.0)) * (0.06 + 0.85 * dy * (0.5 + 0.5 * max(L.y, 0.0)))+vec3(0.2,0.27,0.4)*uFlash;
   // Thin wet foam keeps a reflective film; dense aerated foam remains diffuse.
   float foamCoverage=clamp(foam,0.0,1.0);
+  foamCoverage*=mix(1.0,.48+.52*lace,cellFade*(1.0-crestFoam*.65));
   float wetFilm=foamCoverage*(1.0-foamCoverage)*uWetness;
   vec3 wetFoam=mix(foamCol,col,wetFilm*1.25);
   col = mix(col, wetFoam, foamCoverage * 0.9);
@@ -533,11 +556,15 @@ void main() {
     for(int i=0;i<10;i++){vec4 f=uHullFroth[i];if(f.w>.01){float r=length(vWorld.xz-f.xy);bfoam=max(bfoam,(1.0-smoothstep(f.z*.15,f.z,r))*f.w*(.45+.55*bubbles));}}
     for(int i=0;i<24;i++){vec4 f=uHullFoam[i];if(f.w>.01){float r=length(vWorld.xz-f.xy);bfoam=max(bfoam,(1.0-smoothstep(f.z*.22,f.z,r))*f.w*(.25+.75*bubbles));}}
   }
-  col = mix(col, foamCol, clamp(bfoam, 0.0, 1.0) * 0.9);
+  col = mix(col, foamCol, clamp(bfoam, 0.0, 1.0) * 0.9*mix(1.0,.5+.5*lace,cellFade));
 
   // Horizon fog matching boat & sky
   vec3 rd = -V;
-  col = mix(col, skyColor(vec3(rd.x, 0.012, rd.z)), fogFactor(dist));
+  float seaMist=(1.0-exp(-dist*.0035*max(0.0,uWindStrength-.85)))*exp(-max(0.0,vWorld.y)*.12)*.32;
+  float haze=1.0-(1.0-fogFactor(dist))*(1.0-seaMist);
+  col = mix(col, skyColor(vec3(rd.x, 0.012, rd.z)), haze);
+  // Subtle screen-space dither before output conversion to reduce tonal bands.
+  col+=vec3((hash(gl_FragCoord.xy)-.5)*.0015);
 
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
@@ -563,7 +590,7 @@ void main() {
   const mesh=new THREE.Mesh(initial.geo,waterMat);
   mesh.frustumCulled=false;mesh.renderOrder=2;
   let quality="medium";
-  function setQuality(next){if(next===quality||!["low","medium","high"].includes(next))return;const item=geometryFor(next);mesh.geometry=item.geo;GRID_SNAP=item.snap;quality=next;if(next==="low")for(const fp of uniforms.uFoamPatches.value)fp.w=0;}
+  function setQuality(next){if(!["low","medium","high"].includes(next))return;uniforms.uOpticsQuality.value=next==="low"?0:next==="high"?2:1;if(next===quality)return;const item=geometryFor(next);mesh.geometry=item.geo;GRID_SNAP=item.snap;quality=next;if(next==="low")for(const fp of uniforms.uFoamPatches.value)fp.w=0;}
   let foamClock=0,foamCursor=0,foamSeed=123456;
   const foamRandom=()=>{foamSeed=(Math.imul(1664525,foamSeed)+1013904223)>>>0;return foamSeed/4294967296;};
   const foamSample={h:0,nx:0,ny:1,nz:0,vx:0,vy:0,vz:0,compression:0};

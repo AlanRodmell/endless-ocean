@@ -115,7 +115,7 @@ function renderWaterReflection(){
  if(camera.position.y<plane+0.6){u.uReflectionEnabled.value=0;return;}
  // Keep reflection matrices and textures synchronized; half-rate on medium.
  if(activeQuality==="medium"&&reflectionFrame++%2===1&&u.uReflectionEnabled.value>0)return;
- const width=activeQuality==="high"?768:512,height=Math.max(128,Math.round(width/camera.aspect));
+ const width=activeQuality==="high"?768:512,height=Math.min(768,Math.max(128,Math.round(width/camera.aspect)));
  if(reflectionTarget.width!==width||reflectionTarget.height!==height)reflectionTarget.setSize(width,height);
  reflectionCamera.copy(camera,false);
  camera.getWorldDirection(reflectionDir);reflectionDir.y*=-1;
@@ -124,16 +124,16 @@ function renderWaterReflection(){
  reflectionCamera.up.copy(reflectionUp);reflectionLook.copy(reflectionCamera.position).add(reflectionDir);reflectionCamera.lookAt(reflectionLook);reflectionCamera.updateMatrixWorld(true);
  const oldTarget=renderer.getRenderTarget(),oldClips=renderer.clippingPlanes,oldShadows=renderer.shadowMap.autoUpdate;
  const waterVisible=ocean.mesh.visible,rainVisible=ocean.rainMesh.visible,gaugeVisible=gauge.visible;
- const domePos=ocean.dome.position.clone();
+ const domePos=ocean.dome.position.clone(),oldClear=renderer.getClearColor(new THREE.Color()),oldAlpha=renderer.getClearAlpha();
  try{
-  ocean.mesh.visible=false;ocean.rainMesh.visible=false;gauge.visible=false;ocean.dome.position.copy(reflectionCamera.position);
+  ocean.mesh.visible=false;ocean.rainMesh.visible=false;gauge.visible=false;ocean.dome.visible=false;
   reflectionClip.constant=-plane+0.25;renderer.clippingPlanes=[reflectionClip];renderer.shadowMap.autoUpdate=false;
-  renderer.setRenderTarget(reflectionTarget);renderer.clear();renderer.render(scene,reflectionCamera);
+  renderer.setRenderTarget(reflectionTarget);renderer.setClearColor(0x000000,0);renderer.clear();renderer.render(scene,reflectionCamera);
   u.uReflectionMatrix.value.multiplyMatrices(reflectionCamera.projectionMatrix,reflectionCamera.matrixWorldInverse);
-  u.uReflectionPlane.value=plane;u.uSceneReflection.value=reflectionTarget.texture;u.uReflectionEnabled.value=1;
+  u.uReflectionPlane.value=plane;u.uReflectionTexel.value.set(1/width,1/height);u.uSceneReflection.value=reflectionTarget.texture;u.uReflectionEnabled.value=1;
  }finally{
-  renderer.setRenderTarget(oldTarget);renderer.clippingPlanes=oldClips;renderer.shadowMap.autoUpdate=oldShadows;
-  ocean.mesh.visible=waterVisible;ocean.rainMesh.visible=rainVisible;gauge.visible=gaugeVisible;ocean.dome.position.copy(domePos);
+  renderer.setRenderTarget(oldTarget);renderer.setClearColor(oldClear,oldAlpha);renderer.clippingPlanes=oldClips;renderer.shadowMap.autoUpdate=oldShadows;
+  ocean.mesh.visible=waterVisible;ocean.rainMesh.visible=rainVisible;gauge.visible=gaugeVisible;ocean.dome.visible=true;ocean.dome.position.copy(domePos);
  }
 }
 
@@ -169,6 +169,8 @@ function applyQuality(level){
 $("waveModel").onchange=e=>ocean.setWaveModel(e.target.value);
 ocean.setWaveModel($("waveModel").value);
 $("wetness").oninput=e=>ocean.uniforms.uWetness.value=+e.target.value;
+$("microDetail").oninput=e=>ocean.uniforms.uMicroDetail.value=+e.target.value;
+$("foamDetail").oninput=e=>ocean.uniforms.uFoamDetail.value=+e.target.value;
 $("windHeading").oninput=e=>{const a=+e.target.value*Math.PI/180;ocean.uniforms.uWind.value.set(Math.cos(a),Math.sin(a));};
 $("quality").onchange=e=>{qualityMode=e.target.value;slowWindows=fastWindows=0;applyQuality(qualityMode==="auto"?"medium":qualityMode);if(qualityMode!=="auto"){pr=maxPR;renderer.setPixelRatio(pr);resize();}};
 
@@ -313,7 +315,7 @@ function moveWorkshopControls(ids,destination){for(const id of ids){const label=
 function setWorkshop(open){
  if(open===workshopOpen)return;
  workshopOpen=open;document.body.classList.toggle("workshop-active",open);$("workshop").hidden=!open;
- if(open){document.body.classList.remove("immersive");$("restoreUi").hidden=true;moveWorkshopControls(["waveModel","seaPreset","amp","big","chop","quality"],"workshopWaveControls");moveWorkshopControls(["wx","sun","windHeading","spd","lightning","wetness","sceneReflections"],"workshopAtmosphere");$("calibration").checked=true;$("calibration").dispatchEvent(new Event("change"));workshopTime=0;$("workshopPause").checked=false;applyLab();gauge.visible=$("workshopGauge").checked; $("closeWorkshop").focus();}
+ if(open){document.body.classList.remove("immersive");$("restoreUi").hidden=true;moveWorkshopControls(["waveModel","seaPreset","amp","big","chop","quality"],"workshopWaveControls");moveWorkshopControls(["wx","sun","windHeading","spd","lightning","wetness","sceneReflections","microDetail","foamDetail"],"workshopAtmosphere");$("calibration").checked=true;$("calibration").dispatchEvent(new Event("change"));workshopTime=0;$("workshopPause").checked=false;applyLab();gauge.visible=$("workshopGauge").checked; $("closeWorkshop").focus();}
  else{if(labModes){ocean.setLab(null,boat.state.x,boat.state.z);labModes=null;}for(const [label,marker] of movedControls)marker.replaceWith(label);movedControls.length=0;$("calibration").checked=false;$("calibration").dispatchEvent(new Event("change"));$("workshopPause").checked=false;$("openWorkshop").focus();}
 }
 $("openWorkshop").onclick=()=>setWorkshop(true);
