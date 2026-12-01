@@ -27,6 +27,20 @@ export function terrainSample(x,z,seed,mode='mixed'){
  const vegetation=clamp((n(18,7)-.47)*1.8)*rock;
  return {height,rock,gravel,sand,vegetation};
 }
+// Regional mineral palettes: preserve photographic luminance variation while changing substrate colour.
+const palettes={
+ plain:[[189,166,121],[111,103,88],[88,87,79]],
+ shelf:[[172,151,110],[103,93,79],[69,82,74]],
+ canyon:[[149,132,104],[100,86,72],[53,63,66]],
+ 'boulder field':[[164,145,114],[117,104,88],[76,82,76]],
+ escarpment:[[158,137,103],[113,85,65],[67,54,48]],
+ volcanic:[[103,94,81],[64,60,57],[34,38,41]]
+};
+export function substratePalette(x,z,seed,mode){
+ const v=noise(x/180,z/180,seed+30)*5,lo=Math.min(5,Math.floor(v)),hi=Math.min(5,lo+1),t=smooth(v-lo);
+ const list=landforms.slice(1);const a=palettes[mode]||palettes[list[lo]],b=palettes[mode]||palettes[list[hi]];
+ return a.map((rgb,i)=>rgb.map((q,j)=>q+(b[i][j]-q)*t));
+}
 function floorTerrace(t){const v=t*4,k=Math.floor(v),f=v-k;return (k+smooth((f-.65)/.35))/4;}
 export function atlas(seed,res=1024,originX=-128,originZ=-128,mode='mixed'){
  const canvas=()=>{const c=document.createElement('canvas');c.width=c.height=res;return c;};
@@ -71,6 +85,17 @@ export async function bakePhotos(a,onProgress=()=>{}){
  for(let t=0;t<3;t++){const q=tex[chosen[t]]||tex.slice(t===0?0:t===1?4:7,t===0?4:t===1?7:10).find(Boolean);if(!q)continue;const ix=((Math.floor(x/scales[t]*512)%512)+512)%512,iz=((Math.floor(z/scales[t]*512)%512)+512)%512,h=(iz*512+ix)*4,f=weights[t];R+=q[h]*f;G+=q[h+1]*f;B+=q[h+2]*f;total+=f;}
  if(total>.0001){R/=total;G/=total;B/=total;}else{R=key==='nor_gl'?128:150;G=R;B=key==='nor_gl'?255:R;}
  if(key==='nor_gl'){const nx=R/127.5-1,ny=G/127.5-1,nz=B/127.5-1,l=Math.hypot(nx,ny,nz)||1;R=127.5*(1+nx/l);G=127.5*(1+ny/l);B=127.5*(1+nz/l);}
+ if(key==='diff'){
+ const p=substratePalette(x,z,seed,a.mode),sum=[0,0,0];
+ for(let t=0;t<3;t++)for(let j=0;j<3;j++)sum[j]+=p[t][j]*weights[t];
+ const lum=.2126*R+.7152*G+.0722*B,detail=.48+lum/190;
+ const iron=smooth((noise(x/9,z/9,seed+311)-.61)*5)*r*.65;
+ const algae=smooth((noise(x/5,z/5,seed+312)-.53)*4)*r*.72;
+ const tint=[sum[0]*detail,sum[1]*detail,sum[2]*detail];
+ const rust=[116,70,41],growth=[43,68,39];
+ for(let j=0;j<3;j++){tint[j]=tint[j]*(1-iron)+rust[j]*detail*iron;tint[j]=tint[j]*(1-algae)+growth[j]*detail*algae;}
+ R=tint[0]*.86+R*.14;G=tint[1]*.86+G*.14;B=tint[2]*.86+B*.14;
+ }
  data[k]=R;data[k+1]=G;data[k+2]=B;data[k+3]=255;
  }if(j%128===0)await new Promise(requestAnimationFrame);}
  ctx.putImageData(out,0,0);onProgress(layer,counts[layer]);
