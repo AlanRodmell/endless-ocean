@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import {createSpectralBand} from "./spectral.js";
-import {groupAmplitudes,periodToWavelength,mixedAmplitudes,localSeaAmplitudes} from "./waveSpectrum.js";
+import {groupAmplitudes,periodToWavelength,mixedAmplitudes,localSeaAmplitudes,splitWindEnergy} from "./waveSpectrum.js";
 
 // ---- Shared Gerstner wave spectrum ----
 export const WIND_ANGLE = 0.5;
@@ -145,14 +145,14 @@ export function createOceanSystem() {
 
   // Wrapped phases passed to GPU (vec4/float array)
   const uPhase = new Float32Array(WAVE_COUNT);
-  const bands=[createSpectralBand({n:64,length:240,peak:36,minL:12,maxL:240,heading:0.5,seed:71}),createSpectralBand({n:64,length:960,peak:210,minL:90,heading:1.25,seed:93,gamma:2}),createSpectralBand({n:64,length:64,peak:10,minL:3,maxL:20,heading:0.5,seed:121,gamma:2})];
+  const bands=[createSpectralBand({n:64,length:240,peak:36,minL:12,maxL:240,heading:0.5,seed:71}),createSpectralBand({n:64,length:960,peak:210,minL:90,heading:1.25,seed:93,gamma:2}),createSpectralBand({n:64,length:64,peak:16,minL:5,maxL:28,heading:0.5,seed:121,gamma:2})];
   const makeTexture=(b,field)=>{const t=new THREE.DataTexture(b[field],b.n,b.n,THREE.RGBAFormat,THREE.FloatType);t.minFilter=t.magFilter=THREE.NearestFilter;t.generateMipmaps=false;t.needsUpdate=true;return t;};
   const spectralTextures=bands.flatMap(b=>['data','motion','derivatives'].map(field=>makeTexture(b,field)));
   let spectralEnabled=false,hybridEnabled=false,spectralTime=0,windPeak=42,swellPeak=210,shortShare=0.06;
   let lastWindPeak=-1,lastSwellPeak=-1,lastLocalShare=-1;
-  let localShare=0.14;
-  function setSeaPeriods(windPeriod,swellPeriod,shortEnergy){windPeak=periodToWavelength(windPeriod);swellPeak=periodToWavelength(swellPeriod);shortShare=shortEnergy;localShare=Math.min(0.28,0.08+shortEnergy*2.6);}
-  function updateStandardSpectrum(){if(Math.abs(windPeak-lastWindPeak)<0.25&&Math.abs(swellPeak-lastSwellPeak)<0.25&&Math.abs(localShare-lastLocalShare)<0.002)return;lastWindPeak=windPeak;lastSwellPeak=swellPeak;lastLocalShare=localShare;const a=[...localSeaAmplitudes(WIND_LENGTHS,windPeak,localShare),...mixedAmplitudes(SWELL_LENGTHS,swellPeak,0.40,Math.min(110,swellPeak*0.65),0.48,0.18)];for(let i=0;i<WAVE_COUNT;i++){waves[i].baseAmp=a[i];uW[i].w=a[i];}}
+  let localShare=0.14,localPeak=16,lastLocalPeak=-1;
+  function setSeaPeriods(windPeriod,swellPeriod,shortEnergy,localLength=16,localHeight=1){windPeak=periodToWavelength(windPeriod);swellPeak=periodToWavelength(swellPeriod);shortShare=shortEnergy;localShare=Math.min(0.40,(0.08+shortEnergy*2.6)*localHeight*localHeight);localPeak=localLength;}
+  function updateStandardSpectrum(){if(Math.abs(windPeak-lastWindPeak)<0.25&&Math.abs(swellPeak-lastSwellPeak)<0.25&&Math.abs(localShare-lastLocalShare)<0.002&&Math.abs(localPeak-lastLocalPeak)<0.15)return;lastWindPeak=windPeak;lastSwellPeak=swellPeak;lastLocalShare=localShare;lastLocalPeak=localPeak;const a=[...localSeaAmplitudes(WIND_LENGTHS,windPeak,localShare,localPeak),...mixedAmplitudes(SWELL_LENGTHS,swellPeak,0.40,Math.min(110,swellPeak*0.65),0.48,0.18)];for(let i=0;i<WAVE_COUNT;i++){waves[i].baseAmp=a[i];uW[i].w=a[i];}}
   const spectralOffset=new THREE.Vector4(),shortOffset=new THREE.Vector2();
   const spectralA=new Float32Array(4),spectralB=new Float32Array(4),motionA=new Float32Array(4),motionB=new Float32Array(4),derivA=new Float32Array(4),derivB=new Float32Array(4),spectralC=new Float32Array(4),motionC=new Float32Array(4),derivC=new Float32Array(4);
   function setWaveModel(name){spectralEnabled=name==="fft";hybridEnabled=name==="hybrid";uniforms.uSpectral.value=spectralEnabled?1:0;uniforms.uHybrid.value=hybridEnabled?1:0;}
@@ -594,8 +594,8 @@ void main() {
     }
 
     spectralTime+=dtWave;
-    if(spectralEnabled){bands[0].setPeak(Math.min(82,windPeak*0.75));bands[1].setPeak(swellPeak);bands[0].update(spectralTime,amp*Math.sqrt(1-localShare));bands[1].update(spectralTime,big);bands[2].update(spectralTime,amp*Math.sqrt(localShare));uniforms.uSpecChop.value=Math.min(uniforms.uChop.value*1.8,0.80/Math.max(0.001,Math.SQRT2*(bands[0].maxGradient+bands[1].maxGradient+bands[2].maxGradient)));for(const t of spectralTextures)t.needsUpdate=true;}
-    if(hybridEnabled){bands[2].update(spectralTime,Math.min(0.65,amp*0.16));spectralTextures[6].needsUpdate=true;}
+    if(spectralEnabled){bands[0].setPeak(Math.min(82,windPeak*0.75));bands[1].setPeak(swellPeak);const [midHs,localHs]=splitWindEnergy(amp,localShare,1.6);bands[0].update(spectralTime,midHs);bands[1].update(spectralTime,big);bands[2].setPeak(localPeak);bands[2].update(spectralTime,localHs);uniforms.uSpecChop.value=Math.min(uniforms.uChop.value*1.8,0.80/Math.max(0.001,Math.SQRT2*(bands[0].maxGradient+bands[1].maxGradient+bands[2].maxGradient)));for(const t of spectralTextures)t.needsUpdate=true;}
+    if(hybridEnabled){bands[2].setPeak(localPeak);bands[2].update(spectralTime,Math.min(0.65,amp*0.16));spectralTextures[6].needsUpdate=true;}
     // Near-field foam parcels persist after formation and follow local flow.
     if(quality!=="low"){
       for(const fp of uniforms.uFoamPatches.value){if(fp.w<=0)continue;const f=sampleWaveField(fp.x,fp.y,foamSample,1);fp.x+=(f.vx*0.45+uniforms.uWind.value.x*0.15)*dtWave;fp.y+=(f.vz*0.45+uniforms.uWind.value.y*0.15)*dtWave;fp.z+=dtWave*0.28;fp.w=Math.max(0,fp.w-dtWave*0.14);}

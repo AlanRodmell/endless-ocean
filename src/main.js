@@ -132,6 +132,7 @@ function applyQuality(level){
   resize();
 }
 $("waveModel").onchange=e=>ocean.setWaveModel(e.target.value);
+ocean.setWaveModel($("waveModel").value);
 $("windHeading").oninput=e=>{const a=+e.target.value*Math.PI/180;ocean.uniforms.uWind.value.set(Math.cos(a),Math.sin(a));};
 $("quality").onchange=e=>{qualityMode=e.target.value;slowWindows=fastWindows=0;applyQuality(qualityMode==="auto"?"medium":qualityMode);if(qualityMode!=="auto"){pr=maxPR;renderer.setPixelRatio(pr);resize();}};
 
@@ -260,7 +261,9 @@ let weatherIndex=1;
 $("wx").onchange = (e) => {naturalWeather=e.target.value==="auto";weatherClock=0;wxTgt=naturalWeather?WEATHER[weatherSequence[weatherIndex]]:WEATHER[e.target.value];envDirtyTimer=0;};
 const seaPresets={calm:[0.3,0.65,0.6,"sunny",0.5,4,6,0.04],moderate:[1.6,0.8,1.8,"cloudy",1,7,9,0.04],rough:[3.4,1,4.2,"rain",1.4,8,11,0.055],storm:[4.5,1,6.0,"storm",2,9,14,0.065]};
 let windPeriod=7,swellPeriod=9,shortEnergy=0.04,targetWindPeriod=7,targetSwellPeriod=9,targetShortEnergy=0.04;
-$("seaPreset").onchange=e=>{const p=seaPresets[e.target.value];if(!p)return;[baseAmp,baseChop,baseBig]=p;windSpeed=p[4];targetWindPeriod=p[5];targetSwellPeriod=p[6];targetShortEnergy=p[7];naturalWeather=false;wxTgt=WEATHER[p[3]];$("wx").value=p[3];$("amp").value=baseAmp;$("chop").value=baseChop;$("big").value=baseBig;$("spd").value=windSpeed;};
+$("seaPreset").onchange=e=>{const p=seaPresets[e.target.value];if(!p)return;[baseAmp,baseChop,baseBig]=p;windSpeed=p[4];targetWindPeriod=p[5];targetSwellPeriod=p[6];targetShortEnergy=p[7];$('swellPeriod').value=p[6];$('swellPeriodValue').textContent=p[6];naturalWeather=false;wxTgt=WEATHER[p[3]];$("wx").value=p[3];$("amp").value=baseAmp;$("chop").value=baseChop;$("big").value=baseBig;$("spd").value=windSpeed;};
+let localLength=16,localHeight=1,grouping=0.35;
+for(const id of ['localLength','localHeight','swellPeriod','grouping']){$(id).oninput=()=>{if(id==='swellPeriod')targetSwellPeriod=+$(id).value;$(id+'Value').textContent=$(id).value;};}
 let seaAmp=baseAmp*WEATHER.cloudy[3],seaSwell=baseBig+WEATHER.cloudy[5],seaChop=baseChop;
 
 // ---- Resize ----
@@ -330,9 +333,11 @@ function frame(now) {
 
   ocean.uniforms.uRot.value.set(1, 0); // fixed wave headings preserve phase continuity
   const targetAmp=Math.max(0.05,baseAmp*wxNow[3]*(1+wob(0.09,0.047,0.131,1.3)*0.15*vari));
-  const targetSwell=Math.max(0,baseBig+wxNow[5]);
+  const groupPulse=1+grouping*0.22*(Math.sin(driftT*0.19)+0.45*Math.sin(driftT*0.31+1.2));
+  const targetSwell=Math.max(0,(baseBig+wxNow[5])*groupPulse);
   windPeriod+=(targetWindPeriod-windPeriod)*(1-Math.exp(-dt*0.10));swellPeriod+=(targetSwellPeriod-swellPeriod)*(1-Math.exp(-dt*0.07));shortEnergy+=(targetShortEnergy-shortEnergy)*(1-Math.exp(-dt*0.10));
-  ocean.setSeaPeriods(windPeriod,swellPeriod,shortEnergy);
+  localLength+=(+$('localLength').value-localLength)*(1-Math.exp(-dt*.35));localHeight+=(+$('localHeight').value-localHeight)*(1-Math.exp(-dt*.35));grouping+=(+$('grouping').value-grouping)*(1-Math.exp(-dt*.35));
+  ocean.setSeaPeriods(windPeriod,swellPeriod,shortEnergy,localLength,localHeight);
   seaAmp+=(targetAmp-seaAmp)*(1-Math.exp(-dt*0.12));
   seaSwell+=(targetSwell-seaSwell)*(1-Math.exp(-dt*0.06));
   seaChop+=(baseChop*wxNow[4]-seaChop)*(1-Math.exp(-dt*0.2));

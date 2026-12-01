@@ -13,8 +13,12 @@ export function mixedAmplitudes(wavelengths,peak,width,secondaryPeak,secondaryWi
 }
 
 // Dedicated local sea energy, blended by variance rather than amplitude.
-export function localSeaAmplitudes(wavelengths,peak,localShare){
+export function localSeaAmplitudes(wavelengths,peak,localShare,localPeak=12){
  const a=mixedAmplitudes(wavelengths,peak,0.62,Math.min(48,peak*0.5),0.65,0.38);
- const b=groupAmplitudes(wavelengths,12,0.48);
+ const b=groupAmplitudes(wavelengths,localPeak,0.48);
  return a.map((v,i)=>Math.sqrt((1-localShare)*v*v+localShare*b[i]*b[i]));
 }
+
+// Bound short-wave significant height to avoid storm amplification turning the
+// near field into a rapidly oscillating surface. Keep total wind-sea variance.
+export function splitWindEnergy(hs,share,cap=1.5){const local=Math.min(Math.max(0,cap),Math.max(0,hs)*Math.sqrt(Math.max(0,Math.min(1,share))));return [Math.sqrt(Math.max(0,hs*hs-local*local)),local];}
