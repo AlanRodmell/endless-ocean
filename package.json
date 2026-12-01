@@ -4,6 +4,6 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "check": "node --check src/main.js && node --check src/ocean.js && node --check src/boat.js && node --check src/audio.js && node --check src/hydrodynamics.js && node --check src/spectral.js && node --check src/waveSpectrum.js && node --check src/waveLab.js"
+    "check": "node --check src/main.js && node --check src/ocean.js && node --check src/boat.js && node --check src/audio.js && node --check src/hydrodynamics.js && node --check src/spectral.js && node --check src/waveSpectrum.js && node --check src/waveLab.js && node --check src/explore.js && node --check src/deepWorld.js"
   }
 }
