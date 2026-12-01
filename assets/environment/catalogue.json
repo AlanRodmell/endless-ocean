@@ -1,0 +1,105 @@
+{
+  "license": "CC0-1.0",
+  "polyhaven": [
+    "boulder_01",
+    "rock_face_01",
+    "namaqualand_cliff_02",
+    "rock_09",
+    "sand_rocks_small_01",
+    "coast_rocks_01",
+    "coast_rocks_02",
+    "coast_rocks_03",
+    "coastal_cliff_01",
+    "coastal_cliff_02",
+    "coast_line_01",
+    "coast_line_02",
+    "coast_land_rocks_02",
+    "coast_land_rocks_03",
+    "coast_land_rocks_04",
+    "namaqualand_cliff_01",
+    "namaqualand_boulder_02"
+  ],
+  "direct": [
+    {
+      "id": "ship-anchor",
+      "category": "wrecks",
+      "url": "https://tevy.dev/models/ship-anchor/v1/lod0.glb",
+      "source": "https://tevy.dev/models/ship-anchor"
+    },
+    {
+      "id": "shipwreck-bow",
+      "category": "wrecks",
+      "url": "https://tevy.dev/models/shipwreck-bow/v1/lod0.glb",
+      "source": "https://tevy.dev/models/shipwreck-bow"
+    },
+    {
+      "id": "shipwreck-midship",
+      "category": "wrecks",
+      "url": "https://tevy.dev/models/shipwreck-midship/v1/lod0.glb",
+      "source": "https://tevy.dev/models/shipwreck-midship"
+    },
+    {
+      "id": "shipwreck-stern",
+      "category": "wrecks",
+      "url": "https://tevy.dev/models/shipwreck-stern/v1/lod0.glb",
+      "source": "https://tevy.dev/models/shipwreck-stern"
+    },
+    {
+      "id": "acropora-palifera",
+      "category": "specimens",
+      "url": "https://3d-api.si.edu/content/document/3d_package:0d426cfe-ae64-493e-9f75-3b1d52017e93/resources/Acropora_palifera_forma_beta-150k-4096_std.glb",
+      "source": "https://3d-api.si.edu/voyager/3d_package:0d426cfe-ae64-493e-9f75-3b1d52017e93"
+    },
+    {
+      "id": "acropora-prolifera",
+      "category": "specimens",
+      "url": "https://3d-api.si.edu/content/document/3d_package:0124ceca-2430-4b1c-b5e0-3f9ba32815fe/resources/usnm_1149322-100k-2048_std.glb",
+      "source": "https://3d-api.si.edu/voyager/3d_package:0124ceca-2430-4b1c-b5e0-3f9ba32815fe"
+    },
+    {
+      "id": "acropora-robusta",
+      "category": "specimens",
+      "url": "https://3d-api.si.edu/content/document/3d_package:1003b2ed-7d72-44c7-9917-9273db332b38/resources/usnm_240-100k-2048_std.glb",
+      "source": "https://3d-api.si.edu/voyager/3d_package:1003b2ed-7d72-44c7-9917-9273db332b38"
+    },
+    {
+      "id": "acropora-cervicornis",
+      "category": "specimens",
+      "url": "https://huggingface.co/datasets/codepawl/smithsonian-3d-glb/resolve/main/objects/acropora-cervicornis-8e3e67d1/acropora-cervicornis-8e3e67d1.glb",
+      "source": "https://3d.si.edu/object/3d/acropora-cervicornis%3A8e3e67d1-591a-4488-b437-dee35e796d9e"
+    }
+  ],
+  "archives": [
+    {
+      "id": "caustics",
+      "url": "https://lpc.opengameart.org/sites/default/files/caustics.zip",
+      "source": "https://lpc.opengameart.org/content/caustic-textures"
+    }
+  ],
+  "pending": [
+    {
+      "id": "glass-sponge",
+      "source": "https://www.si.edu/es/object/3d/chonelasma-oreia%3Aea941ed0-326b-4c21-b9d4-e03a07495453"
+    },
+    {
+      "id": "ss-rifle",
+      "source": "https://sketchfab.com/3d-models/stern-of-ss-rifle-a985cbd68bd54063a838abd95f401174"
+    },
+    {
+      "id": "starfish",
+      "source": "https://www.innerscene.com/tools/library/3d-parts/common-starfish-a538c492"
+    },
+    {
+      "id": "brain-coral",
+      "source": "https://cc0materials.com/materials/brain-coral"
+    },
+    {
+      "id": "scuba-audio",
+      "source": "https://soundspool.com/sounds/under-water-sounds-while-scuba-diving"
+    },
+    {
+      "id": "hydrophone-audio",
+      "source": "https://soundspool.com/sounds/sea-underwater-with-waves-crustacean-chirps-and-bubbles"
+    }
+  ]
+}
