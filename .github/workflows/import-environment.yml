@@ -1,0 +1,29 @@
+name: Import environment assets
+on:
+  push:
+    branches: [deep-exploration]
+    paths: ['scripts/import_environment.py', 'assets/environment/catalogue.json', '.github/workflows/import-environment.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: environment-import
+  cancel-in-progress: false
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: deep-exploration
+      - run: python3 scripts/import_environment.py
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/environment
+          if ! git diff --cached --quiet; then
+            git commit -m "Import CC0 environment models and textures"
+            git pull --rebase origin deep-exploration
+            git push origin HEAD:deep-exploration
+          fi
