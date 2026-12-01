@@ -10,7 +10,11 @@ export function floorHeight(x,z,seed=42){const n=noise(x/900,z/900,seed),r=noise
  const gully=9*Math.pow(1-Math.abs(2*noise(u/38,v/13,seed+52)-1),5);
  const fracture=2.2*Math.pow(1-Math.abs(2*noise(u/8,v/19,seed+53)-1),7);
  const relief=reef-13*ridge+strata+gully+fracture+2*(noise(x/5,z/5,seed+54)-.5);
- return -mix(Math.max(5,relief),deep,t);}
+ // Rounded erosion at metre scale, fading smoothly into deep bathymetry.
+ const erosion=(noise(u/3.8,v/8.5,seed+61)-.5)*1.5;
+ const pockets=Math.pow(noise(x/2.8,z/2.8,seed+62),3)*.8;
+ const sediment=(noise(x/7,z/7,seed+63)-.5)*.8;
+ return -mix(Math.max(5,relief+erosion+pockets+sediment),deep,t);}
 export function zone(depth){return depth<200?'Sunlight':depth<1000?'Twilight':depth<4000?'Midnight':depth<6000?'Abyssal':'Hadal';}
 export function discovery(cx,cz,seed=42){if(hash(cx,cz,seed+8)>.48)return null;const x=(cx+.2+.6*hash(cx,cz,seed+9))*256,z=(cz+.2+.6*hash(cx,cz,seed+10))*256;return {id:cx+':'+cz,x,z,y:floorHeight(x,z,seed)+3,type:['Mineral spires','Cold seep','Bioluminescent colony'][Math.floor(hash(cx,cz,seed+11)*3)]};}
 
