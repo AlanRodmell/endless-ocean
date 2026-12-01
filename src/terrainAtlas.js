@@ -28,16 +28,32 @@ export function atlas(seed,res=1024,originX=-128,originZ=-128){
  pixels.colour.data.set([190*s.sand+128*s.gravel+78*s.rock,169*s.sand+117*s.gravel+87*s.rock,125*s.sand+100*s.gravel+81*s.rock,255],k);
  }
  for(const k in ctx)ctx[k].putImageData(pixels[k],0,0);
- return {layers,field,res,originX,originZ};
+ return {layers,field,res,originX,originZ,seed};
 }
-export async function bakePhotos(a){
- const ids=['Ground061','Ground009','Ground014'];
- const images=await Promise.all(ids.map(id=>new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=reject;img.src=new URL('../assets/terrain/ambientcg/'+id+'/diff.jpg',import.meta.url).href;})));
- const tex=images.map(img=>{const c=document.createElement('canvas');c.width=c.height=512;const ctx=c.getContext('2d');ctx.drawImage(img,0,0,512,512);return ctx.getImageData(0,0,512,512).data;});
- const ctx=a.layers.colour.getContext('2d'),out=ctx.createImageData(a.res,a.res);
- for(let j=0;j<a.res;j++)for(let i=0;i<a.res;i++){
- const k=(j*a.res+i)*4,r=a.field[k+1],g=a.field[k+2],s=1-r-g;
- const weights=[s,g,r];for(let channel=0;channel<3;channel++){let v=0;for(let t=0;t<3;t++){const repeat=[96,64,40][t],x=Math.floor(i/a.res*repeat*512)%512,y=Math.floor(j/a.res*repeat*512)%512;v+=tex[t][(y*512+x)*4+channel]*weights[t];}out.data[k+channel]=v;}out.data[k+3]=255;
+// Bake one map at a time to bound memory at high resolutions.
+const materials=[['Ground061','Ground095A','Ground054','Ground029'],['Ground009','Ground083','Ground106'],['Ground014','Ground079S','Ground049C']];
+const loadImage=url=>new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=reject;img.src=url;});
+async function loadMap(id,key){try{const img=await loadImage(new URL('../assets/terrain/ambientcg/'+id+'/'+key+'.jpg',import.meta.url).href),c=document.createElement('canvas');c.width=c.height=512;const ctx=c.getContext('2d');ctx.drawImage(img,0,0,512,512);return ctx.getImageData(0,0,512,512).data;}catch{return null;}}
+export async function bakePhotos(a,onProgress=()=>{}){
+ const keys=[['diff','colour'],['nor_gl','normal'],['rough','roughness'],['disp','displacement']];
+ const counts={};
+ for(const [key,layer] of keys){
+ const tex=await Promise.all(materials.flat().map(id=>loadMap(id,key)));
+ counts[layer]=tex.filter(Boolean).length;if(!counts[layer])continue;
+ const canvas=a.layers[layer]||document.createElement('canvas');canvas.width=canvas.height=a.res;a.layers[layer]=canvas;
+ const ctx=canvas.getContext('2d'),out=ctx.createImageData(a.res,a.res),data=out.data;
+ for(let j=0;j<a.res;j++){for(let i=0;i<a.res;i++){
+ const k=(j*a.res+i)*4,r=a.field[k+1],g=a.field[k+2],s=Math.max(0,1-r-g),x=a.originX+i/(a.res-1)*SIZE,z=a.originZ+j/(a.res-1)*SIZE;
+ const seed=a.seed||42,v=noise(x/29,z/29,seed+81),w=noise(x/17,z/17,seed+82);
+ const chosen=[Math.min(3,Math.floor(v*4)),4+Math.min(2,Math.floor(w*3)),7+Math.min(2,Math.floor((v+w)*1.5))];
+ const weights=[s,g,r],scales=[1.8,2.6,3.8];
+ let R=0,G=0,B=0,total=0;
+ for(let t=0;t<3;t++){const q=tex[chosen[t]]||tex.slice(t===0?0:t===1?4:7,t===0?4:t===1?7:10).find(Boolean);if(!q)continue;const ix=((Math.floor(x/scales[t]*512)%512)+512)%512,iz=((Math.floor(z/scales[t]*512)%512)+512)%512,h=(iz*512+ix)*4,f=weights[t];R+=q[h]*f;G+=q[h+1]*f;B+=q[h+2]*f;total+=f;}
+ if(total>.0001){R/=total;G/=total;B/=total;}else{R=key==='nor_gl'?128:150;G=R;B=key==='nor_gl'?255:R;}
+ if(key==='nor_gl'){const nx=R/127.5-1,ny=G/127.5-1,nz=B/127.5-1,l=Math.hypot(nx,ny,nz)||1;R=127.5*(1+nx/l);G=127.5*(1+ny/l);B=127.5*(1+nz/l);}
+ data[k]=R;data[k+1]=G;data[k+2]=B;data[k+3]=255;
+ }if(j%128===0)await new Promise(requestAnimationFrame);}
+ ctx.putImageData(out,0,0);onProgress(layer,counts[layer]);
  }
- ctx.putImageData(out,0,0);return a;
+ return counts;
 }
