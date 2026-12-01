@@ -25,3 +25,18 @@ export function kelpBladeGeometry(){
  for(let b=0;b<9;b++){const a=b*2.39996,base=p.length/3,h=2.8+.22*b;for(let j=0;j<=30;j++){const t=j/30,w=.23*Math.pow(Math.sin(Math.PI*t),.7)*(1+.17*Math.sin(t*32+b)),r=.7*t*t;for(let k=0;k<=4;k++){const u=k/2-1;p.push(Math.cos(a)*r+Math.sin(a)*w*u,-2.5+h*t,Math.sin(a)*r-Math.cos(a)*w*u+.07*u*u*Math.sin(t*22+b));if(j&&k){const i=base+j*5+k;idx.push(i-6,i-5,i,i-6,i,i-1);}}}}
  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setIndex(idx);g.computeVertexNormals();return g;
 }
+
+export function oarweedGeometry(seed=1){
+ const p=[],uv=[],colors=[],idx=[];
+ const rnd=i=>{const a=Math.sin(i*127.1+seed*311.7)*43758.5453;return a-Math.floor(a);};
+ for(let b=0;b<12;b++){
+ const a=b*2.39996+seed*.6,h=2.1+rnd(b)*2.1,base=p.length/3,rows=44,cols=10;
+ for(let j=0;j<=rows;j++){const t=j/rows,blade=Math.max(0,(t-.22)/.78),width=t<.22?.025:.31*Math.pow(Math.sin(Math.PI*blade),.8)*(1+.19*Math.sin(t*44+b)+.07*Math.sin(t*91+b)),r=.12*t+(1.05+rnd(b+50)*.8)*t*t;
+ for(let k=0;k<=cols;k++){const u=k/cols*2-1,edge=Math.pow(Math.abs(u),2),wave=.085*edge*Math.sin(t*35+b+u*3)+.035*Math.sin(t*15+b),x=Math.cos(a)*r+Math.sin(a)*width*u,z=Math.sin(a)*r-Math.cos(a)*width*u;
+ p.push(x,-2.5+h*t-.5*t*t*t+wave*Math.min(1,t*8),z);uv.push(k/cols,t);
+ const vein=Math.exp(-u*u*80),tone=.82+.1*Math.sin(t*23+b)+.14*vein-.12*edge;colors.push(tone*(.93+.12*rnd(b+10)),tone,tone*.83);
+ if(j&&k){const q=base+j*(cols+1)+k;idx.push(q-cols-2,q-cols-1,q,q-cols-2,q,q-1);}
+ }}
+ }
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setAttribute('color',new T.Float32BufferAttribute(colors,3));g.setIndex(idx);g.computeVertexNormals();return g;
+}
