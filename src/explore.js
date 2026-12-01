@@ -2,7 +2,7 @@ import {starfishGeometry,urchinGeometry,archGeometry,kelpBladeGeometry} from './
 import * as THREE from 'three';
 import {createOceanSystem} from './ocean.js';
 import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js?v=0.2.9';
-const VERSION='0.2.14';
+const VERSION='0.2.15';
 const $=id=>document.getElementById(id),canvas=$('c');
 $('version').textContent=' / v'+VERSION;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,stencil:true});
@@ -62,12 +62,12 @@ const found=new Set(Array.isArray(saved.found)?saved.found.filter(x=>typeof x===
 let yaw=valid(saved.yaw)?saved.yaw:0,pitch=-.12,lights=true,returning=false;
 const terrain=new Map(),features=new Map(),size=256;
 // Seamless procedural sediment microrelief, shared across terrain chunks.
-const sedimentCanvas=document.createElement('canvas');sedimentCanvas.width=sedimentCanvas.height=256;
-const sedimentCtx=sedimentCanvas.getContext('2d'),sedimentPixels=sedimentCtx.createImageData(256,256);
-for(let y=0;y<256;y++)for(let x=0;x<256;x++){const a=x/256*Math.PI*2,b=y/256*Math.PI*2;const ripple=Math.sin(a*9+Math.sin(b*2)*1.4+Math.cos(a*2-b*3)*.7);const grain=hash(x,y,91)-.5;const v=Math.round(128+23*ripple+22*grain+12*Math.sin(a*3+b*4));const i=(y*256+x)*4;sedimentPixels.data.set([v,v,v,255],i);}
+const sedimentCanvas=document.createElement('canvas');sedimentCanvas.width=sedimentCanvas.height=1024;
+const sedimentCtx=sedimentCanvas.getContext('2d'),sedimentPixels=sedimentCtx.createImageData(1024,1024);
+for(let y=0;y<1024;y++)for(let x=0;x<1024;x++){const a=x/1024*Math.PI*2,b=y/1024*Math.PI*2;const phase=a*13+Math.sin(b*2)*1.1+Math.cos(a*2-b*3)*.6;const ripple=Math.pow(.5+.5*Math.sin(phase),2);const grain=hash(x,y,91)-.5;const grit=hash(Math.floor(x/3),Math.floor(y/3),92)-.5;const v=Math.max(0,Math.min(255,Math.round(105+65*ripple+32*grain+24*grit+10*Math.sin(a*3+b*4))));const i=(y*1024+x)*4;sedimentPixels.data[i]=v;sedimentPixels.data[i+1]=v;sedimentPixels.data[i+2]=v;sedimentPixels.data[i+3]=255;}
 sedimentCtx.putImageData(sedimentPixels,0,0);
-const sedimentTexture=new THREE.CanvasTexture(sedimentCanvas);sedimentTexture.wrapS=sedimentTexture.wrapT=THREE.RepeatWrapping;sedimentTexture.repeat.set(32,32);sedimentTexture.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
-const rockMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,bumpMap:sedimentTexture,bumpScale:.22});
+const sedimentTexture=new THREE.CanvasTexture(sedimentCanvas);sedimentTexture.wrapS=sedimentTexture.wrapT=THREE.RepeatWrapping;sedimentTexture.repeat.set(80,80);sedimentTexture.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+const rockMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,bumpMap:sedimentTexture,bumpScale:.055});
 
 
 // Approximate moving caustic illumination on the seabed, fading with depth.
