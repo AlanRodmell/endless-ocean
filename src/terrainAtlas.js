@@ -1,25 +1,41 @@
 import {noise,hash} from './deepWorld.js?v=0.2.18';
 export const SIZE=256;
-export function terrainSample(x,z,seed){
+export const landforms=['mixed','plain','shelf','canyon','boulder field','escarpment','volcanic'];
+const clamp=v=>Math.max(0,Math.min(1,v));
+const smooth=v=>{v=clamp(v);return v*v*(3-2*v);};
+export function terrainSample(x,z,seed,mode='mixed'){
  const n=(scale,offset)=>noise(x/scale,z/scale,seed+offset);
- const warp=18*(n(65,1)-.5),u=x*.82+z*.57+warp;
- const ridge=Math.pow(.5+.5*Math.cos(u*.085),3);
- const broad=n(95,3),erosion=n(12,4),fine=n(3,5);
- const channel=Math.pow(Math.max(0,1-Math.abs(2*n(37,13)-1)*2.5),3); const height=8*broad+9*ridge+2.5*erosion+.65*fine+1.2*n(6,14)-3.2*channel;
- const rock=Math.max(0,Math.min(1,(ridge*.65+erosion*.55-.42)*2.8));
- const gravel=Math.max(0,Math.min(1,(n(26,6)-.25)*1.8))*(1-rock);
- const sand=1-rock-gravel;
- const vegetation=Math.max(0,(n(18,7)-.47)*1.8)*rock;
+ const u=x*.82+z*.57+18*(n(65,1)-.5),v=-x*.57+z*.82;
+ const broad=n(95,3),fine=n(3,5),rough=n(12,4);
+ const channel=Math.pow(clamp(1-Math.abs(2*noise(u/65,v/27,seed+13)-1)*3.5),2);
+ const fault=smooth((noise(u/75,v/22,seed+21)-.43)*9);
+ const pockets=Math.pow(n(17,22),4);
+ const h=[
+  2+2.4*broad+.25*rough+.13*fine,
+  3+5*broad+7*floorTerrace(noise(u/52,v/38,seed+23))+1.1*rough,
+  4+15*broad+12*(1-channel)+2*rough,
+  3+4*broad+10*pockets+2.1*rough,
+  3+4*broad+20*fault+2*rough,
+  2+4*broad+24*Math.pow(n(48,24),5)+4*Math.pow(n(14,25),4)
+ ];
+ const rocks=[.06,.55,.72,.74,.82,.92];
+ const region=n(180,30)*5,lo=Math.min(5,Math.floor(region)),hi=Math.min(5,lo+1),t=smooth(region-lo),k=landforms.indexOf(mode)-1;
+ const height=k>=0?h[k]:h[lo]*(1-t)+h[hi]*t;
+ const baseRock=k>=0?rocks[k]:rocks[lo]*(1-t)+rocks[hi]*t;
+ const rock=clamp(baseRock+(rough-.5)*.65+(fine-.5)*.15-(mode==='canyon'?channel*.6:0));
+ const gravel=clamp((n(26,6)-.25)*1.8)*(1-rock),sand=1-rock-gravel;
+ const vegetation=clamp((n(18,7)-.47)*1.8)*rock;
  return {height,rock,gravel,sand,vegetation};
 }
-export function atlas(seed,res=1024,originX=-128,originZ=-128){
+function floorTerrace(t){const v=t*4,k=Math.floor(v),f=v-k;return (k+smooth((f-.65)/.35))/4;}
+export function atlas(seed,res=1024,originX=-128,originZ=-128,mode='mixed'){
  const canvas=()=>{const c=document.createElement('canvas');c.width=c.height=res;return c;};
  const layers={height:canvas(),geology:canvas(),vegetation:canvas(),colour:canvas()};
  const ctx=Object.fromEntries(Object.entries(layers).map(([k,c])=>[k,c.getContext('2d')]));
  const pixels=Object.fromEntries(Object.entries(ctx).map(([k,c])=>[k,c.createImageData(res,res)]));
  const field=new Float32Array(res*res*4);
  for(let j=0;j<res;j++)for(let i=0;i<res;i++){
- const x=originX+i/(res-1)*SIZE,z=originZ+j/(res-1)*SIZE,s=terrainSample(x,z,seed),k=(j*res+i)*4;
+ const x=originX+i/(res-1)*SIZE,z=originZ+j/(res-1)*SIZE,s=terrainSample(x,z,seed,mode),k=(j*res+i)*4;
  field.set([s.height,s.rock,s.gravel,s.vegetation],k);
  const h=Math.round(s.height/20*255);
  pixels.height.data.set([h,h,h,255],k);
@@ -28,9 +44,9 @@ export function atlas(seed,res=1024,originX=-128,originZ=-128){
  pixels.colour.data.set([190*s.sand+128*s.gravel+78*s.rock,169*s.sand+117*s.gravel+87*s.rock,125*s.sand+100*s.gravel+81*s.rock,255],k);
  }
  for(const k in ctx)ctx[k].putImageData(pixels[k],0,0);
- const objects=planObjects(seed,originX,originZ);
+ const objects=planObjects(seed,originX,originZ,mode);
  const overlay=canvas(),oc=overlay.getContext('2d');oc.drawImage(layers.colour,0,0);for(const o of objects){oc.fillStyle=o.type==='rock'?'#514c48':o.type==='kelp'?'#587c31':'#bfb197';oc.beginPath();oc.arc((o.x-originX)/SIZE*(res-1),(o.z-originZ)/SIZE*(res-1),Math.max(1,o.size/SIZE*res),0,Math.PI*2);oc.fill();}layers.objects=overlay;
- return {layers,field,res,originX,originZ,seed,objects};
+ return {layers,field,res,originX,originZ,seed,objects,mode};
 }
 // Bake one map at a time to bound memory at high resolutions.
 const materials=[['Ground061','Ground095A','Ground054','Ground029'],['Ground009','Ground083','Ground106'],['Ground014','Ground079S','Ground049C']];
@@ -60,10 +76,10 @@ export async function bakePhotos(a,onProgress=()=>{}){
  return counts;
 }
 
-export function planObjects(seed,originX=-128,originZ=-128){
+export function planObjects(seed,originX=-128,originZ=-128,mode='mixed'){
  const out=[],step=2;
  for(let j=0;j<SIZE/step;j++)for(let i=0;i<SIZE/step;i++){
- const gx=Math.floor(originX/step)+i,gz=Math.floor(originZ/step)+j,x=originX+(i+hash(gx,gz,seed+90))*step,z=originZ+(j+hash(gx,gz,seed+91))*step,s=terrainSample(x,z,seed),v=hash(gx,gz,seed+92);
+ const gx=Math.floor(originX/step)+i,gz=Math.floor(originZ/step)+j,x=originX+(i+hash(gx,gz,seed+90))*step,z=originZ+(j+hash(gx,gz,seed+91))*step,s=terrainSample(x,z,seed,mode),v=hash(gx,gz,seed+92);
  const type=v<s.vegetation*.36?'kelp':v>.91&&s.rock>.35?'rock':v<.12&&s.gravel>.22?'pebble':null;
  if(type)out.push({x,z,type,size:type==='rock'?.45+2.4*hash(gx,gz,seed+93)**3:type==='kelp'?.6+hash(gx,gz,seed+94)*1.1:.06+hash(gx,gz,seed+95)*.23,angle:hash(gx,gz,seed+96)*Math.PI*2});
  }return out;
