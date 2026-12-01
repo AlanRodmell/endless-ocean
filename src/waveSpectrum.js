@@ -25,3 +25,5 @@ export function splitWindEnergy(hs,share,cap=1.5){const local=Math.min(Math.max(
 
 // Spatial sea-state diagnostics. Range is a snapshot, not a measured individual wave height.
 export function surfaceStatistics(values){let min=Infinity,max=-Infinity,sum=0,sum2=0;for(const v of values){min=Math.min(min,v);max=Math.max(max,v);sum+=v;sum2+=v*v;}const n=values.length;if(!n)return {hs:0,range:0,min:0,max:0};return {hs:4*Math.sqrt(Math.max(0,sum2/n-(sum/n)**2)),range:max-min,min,max};}
+
+export function crestShape(height,coefficient){return {height:height*(1+coefficient*height),derivative:1+2*coefficient*height};}

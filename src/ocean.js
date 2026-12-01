@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import {createSpectralBand} from "./spectral.js";
-import {groupAmplitudes,periodToWavelength,mixedAmplitudes,localSeaAmplitudes,splitWindEnergy,surfaceStatistics} from "./waveSpectrum.js";
+import {groupAmplitudes,periodToWavelength,mixedAmplitudes,localSeaAmplitudes,surfaceStatistics,crestShape} from "./waveSpectrum.js";
 
 // ---- Shared Gerstner wave spectrum ----
 export const WIND_ANGLE = 0.5;
@@ -145,17 +145,16 @@ export function createOceanSystem() {
 
   // Wrapped phases passed to GPU (vec4/float array)
   const uPhase = new Float32Array(WAVE_COUNT);
-  const bands=[createSpectralBand({n:64,length:240,peak:36,minL:12,maxL:240,heading:0.5,seed:71}),createSpectralBand({n:64,length:960,peak:210,minL:90,heading:1.25,seed:93,gamma:2}),createSpectralBand({n:64,length:64,peak:16,minL:5,maxL:28,heading:0.5,seed:121,gamma:2})];
+  const detailBand=createSpectralBand({n:64,length:64,peak:16,minL:5,maxL:28,heading:0.5,seed:121,gamma:2});
   const makeTexture=(b,field)=>{const t=new THREE.DataTexture(b[field],b.n,b.n,THREE.RGBAFormat,THREE.FloatType);t.minFilter=t.magFilter=THREE.NearestFilter;t.generateMipmaps=false;t.needsUpdate=true;return t;};
-  const spectralTextures=bands.flatMap(b=>['data','motion','derivatives'].map(field=>makeTexture(b,field)));
-  let spectralEnabled=false,hybridEnabled=false,spectralTime=0,windPeak=42,swellPeak=210,shortShare=0.06;
+  const detailTexture=makeTexture(detailBand,'data');
+  let hybridEnabled=true,spectralTime=0,windPeak=42,swellPeak=210;
   let lastWindPeak=-1,lastSwellPeak=-1,lastLocalShare=-1;
   let localShare=0.14,localPeak=16,lastLocalPeak=-1;
-  function setSeaPeriods(windPeriod,swellPeriod,shortEnergy,localLength=16,localHeight=1){windPeak=periodToWavelength(windPeriod);swellPeak=periodToWavelength(swellPeriod);shortShare=shortEnergy;localShare=Math.min(0.40,(0.08+shortEnergy*2.6)*localHeight*localHeight);localPeak=localLength;}
+  function setSeaPeriods(windPeriod,swellPeriod,shortEnergy,localLength=16,localHeight=1){windPeak=periodToWavelength(windPeriod);swellPeak=periodToWavelength(swellPeriod);localShare=Math.min(0.40,(0.08+shortEnergy*2.6)*localHeight*localHeight);localPeak=localLength;}
   function updateStandardSpectrum(){if(Math.abs(windPeak-lastWindPeak)<0.25&&Math.abs(swellPeak-lastSwellPeak)<0.25&&Math.abs(localShare-lastLocalShare)<0.002&&Math.abs(localPeak-lastLocalPeak)<0.15)return;lastWindPeak=windPeak;lastSwellPeak=swellPeak;lastLocalShare=localShare;lastLocalPeak=localPeak;const a=[...localSeaAmplitudes(WIND_LENGTHS,windPeak,localShare,localPeak),...mixedAmplitudes(SWELL_LENGTHS,swellPeak,0.40,Math.min(110,swellPeak*0.65),0.48,0.18)];for(let i=0;i<WAVE_COUNT;i++){waves[i].baseAmp=a[i];uW[i].w=a[i];}}
-  const spectralOffset=new THREE.Vector4(),shortOffset=new THREE.Vector2();
-  const spectralA=new Float32Array(4),spectralB=new Float32Array(4),motionA=new Float32Array(4),motionB=new Float32Array(4),derivA=new Float32Array(4),derivB=new Float32Array(4),spectralC=new Float32Array(4),motionC=new Float32Array(4),derivC=new Float32Array(4);
-  function setWaveModel(name){spectralEnabled=name==="fft";hybridEnabled=name==="hybrid";uniforms.uSpectral.value=spectralEnabled?1:0;uniforms.uHybrid.value=hybridEnabled?1:0;}
+  const shortOffset=new THREE.Vector2();
+  function setWaveModel(name){hybridEnabled=name!=="gerstner";uniforms.uHybrid.value=hybridEnabled?1:0;}
 
 
   // Surface ripples for bobber / fish / floating salvage: vec4(worldX, worldZ, radius/strength, age01)
@@ -173,7 +172,7 @@ export function createOceanSystem() {
     uChop: { value: 0.75 },
     uBig: { value: 0.55 },
     uW: { value: uW },
-    uSpectral:{value:0},uHybrid:{value:0},uSpecA:{value:spectralTextures[0]},uSpecB:{value:spectralTextures[3]},uMotionA:{value:spectralTextures[1]},uMotionB:{value:spectralTextures[4]},uDerivA:{value:spectralTextures[2]},uDerivB:{value:spectralTextures[5]},uSpecChop:{value:0},uSpecOffset:{value:spectralOffset},uSpecC:{value:spectralTextures[6]},uMotionC:{value:spectralTextures[7]},uDerivC:{value:spectralTextures[8]},uShortOffset:{value:shortOffset},
+    uHybrid:{value:1},uSpecC:{value:detailTexture},uShortOffset:{value:shortOffset},uCrest:{value:0},
     uPhase: { value: uPhase },
     uOff: { value: new THREE.Vector2() }, // Snapped grid origin in local world space
     uOrigin: { value: new THREE.Vector2() }, // Floating-origin world accumulator for texture/noise continuity
@@ -210,11 +209,9 @@ uniform float uAmp, uChop, uBig;
 uniform vec4 uW[${WAVE_COUNT}];
 uniform float uPhase[${WAVE_COUNT}];
 uniform vec2 uRot, uOff, uFocus;
-uniform float uSpectral,uHybrid;
-uniform sampler2D uSpecA,uSpecB,uMotionA,uMotionB,uDerivA,uDerivB,uSpecC,uMotionC,uDerivC;
+uniform float uHybrid,uCrest;
+uniform sampler2D uSpecC;
 uniform vec2 uShortOffset;
-uniform float uSpecChop;
-uniform vec4 uSpecOffset;
 vec4 spectralSample(sampler2D tex,vec2 p,float L){
   vec2 q=fract(p/L)*64.0, i=floor(q),f=fract(q);
   vec2 a=(mod(i,64.0)+0.5)/64.0,b=(mod(i+vec2(1.0,0.0),64.0)+0.5)/64.0,c=(mod(i+vec2(0.0,1.0),64.0)+0.5)/64.0,d=(mod(i+1.0,64.0)+0.5)/64.0;
@@ -242,7 +239,7 @@ void main() {
   float trailJ = 0.0;
   float dist = length(p.xz - uFocus);
 
-  if(uSpectral<0.5){for (int i = 0; i < ${WAVE_COUNT}; i++) {
+  for (int i = 0; i < ${WAVE_COUNT}; i++) {
     vec4 w = uW[i];
     vec2 d = vec2(uRot.x * w.x - uRot.y * w.y, uRot.y * w.x + uRot.x * w.y);
     float L = 6.2831853 / w.z;
@@ -259,16 +256,12 @@ void main() {
     trailJ += uChop * ka * sin(f + 0.65);
   }
 
-  }else{
-    vec4 a=spectralSample(uSpecA,p.xz+uSpecOffset.xy,240.0),b=spectralSample(uSpecB,p.xz+uSpecOffset.zw,960.0);
-    vec4 f=a+b+spectralSample(uSpecC,p.xz+uShortOffset,64.0);
-    vec4 motion=spectralSample(uMotionA,p.xz+uSpecOffset.xy,240.0)+spectralSample(uMotionB,p.xz+uSpecOffset.zw,960.0)+spectralSample(uMotionC,p.xz+uShortOffset,64.0);
-    vec4 d=(spectralSample(uDerivA,p.xz+uSpecOffset.xy,240.0)+spectralSample(uDerivB,p.xz+uSpecOffset.zw,960.0)+spectralSample(uDerivC,p.xz+uShortOffset,64.0))*uSpecChop;
-    o.y=f.x;o.xz=motion.xy*uSpecChop;
-    tx=vec3(1.0+d.x,f.z,d.z);tz=vec3(d.y,f.w,1.0+d.w);
-    J=max(0.0,1.0-((1.0+d.x)*(1.0+d.w)-d.y*d.z));trailJ=J*0.8;
-  }
   if(uHybrid>0.5){vec4 micro=spectralSample(uSpecC,p.xz+uShortOffset,64.0);tx.y+=micro.z;tz.y+=micro.w;}
+  // Bound second-order crest sharpening, preserving broad troughs and shared geometry.
+  float crestScale=1.0+uCrest*o.y;
+  float crestDerivative=1.0+2.0*uCrest*o.y;
+  o.y*=crestScale;
+  tx.y*=crestDerivative;tz.y*=crestDerivative;
   vec3 wp = p + o;
 
   // Hull displacement pocket: smoothly depress ocean vertices inside the hull planform
@@ -594,8 +587,8 @@ void main() {
     }
 
     spectralTime+=dtWave;
-    if(spectralEnabled){bands[0].setPeak(Math.min(82,windPeak*0.75));bands[1].setPeak(swellPeak);const [midHs,localHs]=splitWindEnergy(amp,localShare,1.6);bands[0].update(spectralTime,midHs);bands[1].update(spectralTime,big);bands[2].setPeak(localPeak);bands[2].update(spectralTime,localHs);uniforms.uSpecChop.value=Math.min(uniforms.uChop.value*1.8,0.80/Math.max(0.001,Math.SQRT2*(bands[0].maxGradient+bands[1].maxGradient+bands[2].maxGradient)));for(const t of spectralTextures)t.needsUpdate=true;}
-    if(hybridEnabled){bands[2].setPeak(localPeak);bands[2].update(spectralTime,Math.min(0.65,amp*0.16));spectralTextures[6].needsUpdate=true;}
+    if(hybridEnabled){detailBand.setPeak(localPeak);detailBand.update(spectralTime,Math.min(0.65,amp*0.16));detailTexture.needsUpdate=true;}
+    uniforms.uCrest.value=0.22*Math.min(1,big/8)/Math.max(1,waves.reduce((sum,w)=>sum+Math.abs(w.amp),0));
     // Near-field foam parcels persist after formation and follow local flow.
     if(quality!=="low"){
       for(const fp of uniforms.uFoamPatches.value){if(fp.w<=0)continue;const f=sampleWaveField(fp.x,fp.y,foamSample,1);fp.x+=(f.vx*0.45+uniforms.uWind.value.x*0.15)*dtWave;fp.y+=(f.vz*0.45+uniforms.uWind.value.y*0.15)*dtWave;fp.z+=dtWave*0.28;fp.w=Math.max(0,fp.w-dtWave*0.14);}
@@ -615,7 +608,7 @@ void main() {
   function rebaseOrigin(dx, dz) {
     uniforms.uOrigin.value.x += dx;
     uniforms.uOrigin.value.y += dz;
-    const mod=(v,L)=>((v%L)+L)%L;spectralOffset.set(mod(spectralOffset.x+dx,240),mod(spectralOffset.y+dz,240),mod(spectralOffset.z+dx,960),mod(spectralOffset.w+dz,960));shortOffset.set(mod(shortOffset.x+dx,64),mod(shortOffset.y+dz,64));
+    const mod=(v,L)=>((v%L)+L)%L;shortOffset.set(mod(shortOffset.x+dx,64),mod(shortOffset.y+dz,64));
     uniforms.uFocus.value.x-=dx;uniforms.uFocus.value.y-=dz;
     uniforms.uOff.value.x-=dx;uniforms.uOff.value.y-=dz;
     for(const fp of uniforms.uFoamPatches.value){fp.x-=dx;fp.y-=dz;}
@@ -645,24 +638,6 @@ void main() {
   const _out = { h: 0, nx: 0, ny: 1, nz: 0, vx: 0, vy: 0, vz: 0 };
 
   function sampleWaveField(x, z, out = _out, iterations = 3) {
-    if(spectralEnabled){
-      const ch=uniforms.uSpecChop.value;let px=x,pz=z;
-      // Invert the horizontal map to find the actual surface under the world point.
-      for(let i=0;i<Math.max(3,iterations+2);i++){
-        bands[0].sample(px+spectralOffset.x,pz+spectralOffset.y,motionA,bands[0].motion);
-        bands[1].sample(px+spectralOffset.z,pz+spectralOffset.w,motionB,bands[1].motion);
-        bands[2].sample(px+shortOffset.x,pz+shortOffset.y,motionC,bands[2].motion);
-        px=x-ch*(motionA[0]+motionB[0]+motionC[0]);pz=z-ch*(motionA[1]+motionB[1]+motionC[1]);
-      }
-      for(const [band,ox,oz,field,mo,de] of [[bands[0],spectralOffset.x,spectralOffset.y,spectralA,motionA,derivA],[bands[1],spectralOffset.z,spectralOffset.w,spectralB,motionB,derivB],[bands[2],shortOffset.x,shortOffset.y,spectralC,motionC,derivC]]){
-        band.sample(px+ox,pz+oz,field);band.sample(px+ox,pz+oz,mo,band.motion);band.sample(px+ox,pz+oz,de,band.derivatives);
-      }
-      const gx=spectralA[2]+spectralB[2]+spectralC[2],gz=spectralA[3]+spectralB[3]+spectralC[3];
-      const a=1+ch*(derivA[0]+derivB[0]+derivC[0]),b=ch*(derivA[1]+derivB[1]+derivC[1]),c=ch*(derivA[2]+derivB[2]+derivC[2]),d=1+ch*(derivA[3]+derivB[3]+derivC[3]);
-      const nx=gz*c-d*gx,ny=a*d-b*c,nz=b*gx-a*gz,l=Math.hypot(nx,ny,nz)||1;
-      out.h=spectralA[0]+spectralB[0]+spectralC[0];out.vy=spectralA[1]+spectralB[1]+spectralC[1];out.nx=nx/l;out.ny=ny/l;out.nz=nz/l;
-      out.vx=ch*(motionA[2]+motionB[2]+motionC[2]);out.vz=ch*(motionA[3]+motionB[3]+motionC[3]);out.compression=Math.max(0,1-ny);return out;
-    }
     const ch = uniforms.uChop.value;
     const fx = uniforms.uFocus.value.x;
     const fz = uniforms.uFocus.value.y;
@@ -709,6 +684,7 @@ void main() {
       vz += w.dz * ch * a * w.omega * s;
     }
 
+    const shaped=crestShape(h,uniforms.uCrest.value);h=shaped.height;txY*=shaped.derivative;tzY*=shaped.derivative;vy*=shaped.derivative;
     const nx=tzY*txZ-tzZ*txY,ny=tzZ*txX-tzX*txZ,nz=tzX*txY-tzY*txX;
     const nLen = Math.hypot(nx, ny, nz) || 1;
     out.h = h;

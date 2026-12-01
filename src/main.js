@@ -445,7 +445,7 @@ function frame(now) {
       `${modeTag} · ${kts.toFixed(1)} kn · pitch ${(boat.state.pitch * 57.3).toFixed(1)}° · roll ${(boat.state.roll * 57.3).toFixed(1)}°${boat.state.deckWash>0.12?" · deck awash":""}`;
     const wx = Math.round(boat.state.worldX + boat.state.x);
     const wz = Math.round(boat.state.worldZ + boat.state.z);
-    $("waveStats").textContent=`Sampled Hs ${measuredSea.hs.toFixed(1)} m · surface range ${measuredSea.range.toFixed(1)} m`;
+    $("waveStats").textContent=`Sampled Hs ${measuredSea.hs.toFixed(1)} m · surface range ${measuredSea.range.toFixed(1)} m · session max ${largestRange.toFixed(1)} m`;
     $("pos").textContent = `Estimated Hs ${Math.hypot(seaAmp,seaSwell).toFixed(1)} m · swell ${swellPeriod.toFixed(1)} s · drift ${wx} m, ${wz} m`;
   }
   if (cnt === 45) {
