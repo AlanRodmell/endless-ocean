@@ -14,3 +14,14 @@ export function urchinGeometry(){
  for(let i=0;i<92;i++){const y=.96-1.7*i/91,a=i*2.399963,r=Math.sqrt(1-y*y),v=new T.Vector3(Math.cos(a)*r,y,Math.sin(a)*r);const l=.12+.11*(.5+.5*Math.sin(i*7));const g=new T.ConeGeometry(.009,l,5);g.translate(0,.17+l/2,0);g.applyQuaternion(new T.Quaternion().setFromUnitVectors(up,v));g.translate(0,.23,0);append(g);}
  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('normal',new T.Float32BufferAttribute(n,3));g.setIndex(idx);return g;
 }
+
+export function archGeometry(){
+ const p=[],idx=[],rings=48,sides=24;
+ for(let j=0;j<=rings;j++){const t=j/rings*Math.PI,x=2.4*Math.cos(t),y=2.8*Math.sin(t)-.35,z=.28*Math.sin(t*3);for(let k=0;k<=sides;k++){const a=k/sides*2*Math.PI,r=(.64+.22*Math.sin(t*4+.8))*(1+.12*Math.sin(a*3+t*5)+.06*Math.cos(a*7-t*9));p.push(x+Math.cos(t)*Math.cos(a)*r,y+Math.sin(t)*Math.cos(a)*r,z+Math.sin(a)*r);if(j&&k){const i=j*(sides+1)+k;idx.push(i-sides-2,i-1,i,i-sides-2,i,i-sides-1);}}}
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setIndex(idx);g.computeVertexNormals();return g;
+}
+export function kelpBladeGeometry(){
+ const p=[],idx=[];
+ for(let b=0;b<9;b++){const a=b*2.39996,base=p.length/3,h=2.8+.22*b;for(let j=0;j<=30;j++){const t=j/30,w=.23*Math.pow(Math.sin(Math.PI*t),.7)*(1+.17*Math.sin(t*32+b)),r=.7*t*t;for(let k=0;k<=4;k++){const u=k/2-1;p.push(Math.cos(a)*r+Math.sin(a)*w*u,-2.5+h*t,Math.sin(a)*r-Math.cos(a)*w*u+.07*u*u*Math.sin(t*22+b));if(j&&k){const i=base+j*5+k;idx.push(i-6,i-5,i,i-6,i,i-1);}}}}
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setIndex(idx);g.computeVertexNormals();return g;
+}
