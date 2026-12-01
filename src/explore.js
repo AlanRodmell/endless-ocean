@@ -26,7 +26,7 @@ for(const side of [-1,1]){
 const dustGeo=new THREE.BufferGeometry(),dustArray=new Float32Array(600*3);
 for(let i=0;i<dustArray.length;i++)dustArray[i]=(hash(i,17,92)-.5)*44;
 dustGeo.setAttribute('position',new THREE.BufferAttribute(dustArray,3));
-const dust=new THREE.Points(dustGeo,new THREE.PointsMaterial({color:0xa3c6c9,size:.045,transparent:true,opacity:.35,depthWrite:false}));scene.add(dust);
+const dust=new THREE.Points(dustGeo,new THREE.PointsMaterial({color:0xa3c6c9,size:.022,transparent:true,opacity:.22,depthWrite:false}));scene.add(dust);
 let saved={};try{saved=JSON.parse(localStorage.getItem('endless-deep-v1')||'{}')||{};}catch{}
 const seed=Number.isInteger(saved.seed)?saved.seed:42;
 const valid=n=>typeof n==='number'&&Number.isFinite(n)&&Math.abs(n)<1e6;
@@ -60,7 +60,7 @@ function populateHabitat(key,i,j){
 }
 
 function stream(){const cx=Math.floor(pos.x/size),cz=Math.floor(pos.z/size);for(let i=cx-2;i<=cx+2;i++)for(let j=cz-2;j<=cz+2;j++){const key=i+':'+j;if(terrain.has(key))continue;
-const geo=new THREE.PlaneGeometry(size,size,32,32).rotateX(-Math.PI/2),p=geo.attributes.position,colors=[];for(let k=0;k<p.count;k++){const x=p.getX(k)+(i+.5)*size,z=p.getZ(k)+(j+.5)*size,y=floorHeight(x,z,seed);p.setY(k,y);const c=new THREE.Color().setHSL(.52,.12,.19+.13*hash(Math.floor(x/8),Math.floor(z/8),seed));colors.push(c.r,c.g,c.b);}geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));geo.computeVertexNormals();const mesh=new THREE.Mesh(geo,rockMat);mesh.position.set((i+.5)*size,0,(j+.5)*size);scene.add(mesh);terrain.set(key,mesh);populateHabitat(key,i,j);
+const geo=new THREE.PlaneGeometry(size,size,32,32).rotateX(-Math.PI/2),p=geo.attributes.position,colors=[];for(let k=0;k<p.count;k++){const x=p.getX(k)+(i+.5)*size,z=p.getZ(k)+(j+.5)*size,y=floorHeight(x,z,seed);p.setY(k,y);const slope=Math.hypot(floorHeight(x+4,z,seed)-floorHeight(x-4,z,seed),floorHeight(x,z+4,seed)-floorHeight(x,z-4,seed))/8;const grain=hash(Math.floor(x/8),Math.floor(z/8),seed);const c=new THREE.Color().setHSL(.10+.07*Math.min(1,slope),.12+.10*grain,.20+.12*grain-.07*Math.min(1,slope));colors.push(c.r,c.g,c.b);}geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));geo.computeVertexNormals();const mesh=new THREE.Mesh(geo,rockMat);mesh.position.set((i+.5)*size,0,(j+.5)*size);scene.add(mesh);terrain.set(key,mesh);populateHabitat(key,i,j);
 const f=discovery(i,j,seed);if(f){const m=new THREE.Mesh(featureGeo,featureMat);m.position.set(f.x,f.y,f.z);scene.add(m);features.set(key,{...f,mesh:m});}}
 for(const [key,m] of terrain){const [i,j]=key.split(':').map(Number);if(Math.abs(i-cx)>2||Math.abs(j-cz)>2){scene.remove(m);m.geometry.dispose();terrain.delete(key);const hg=habitatMeshes.get(key);if(hg){scene.remove(hg);for(const m of hg.children)m.dispose();habitatMeshes.delete(key);}const f=features.get(key);if(f){scene.remove(f.mesh);features.delete(key);}}}}
 const keys=new Set(),aliases={arrowup:'w',arrowdown:'s',arrowleft:'a',arrowright:'d'};
@@ -74,7 +74,16 @@ $('save').onclick=()=>{try{localStorage.setItem('endless-deep-v1',JSON.stringify
 $('scan').onclick=()=>{let best=null,range=Infinity;for(const f of features.values()){const d=Math.hypot(f.x-pos.x,f.y-pos.y,f.z-pos.z);if(d<range){range=d;best=f;}}if(!best||range>650){$('status').textContent='No returns within 650 m';return;}const bearing=(Math.atan2(best.x-pos.x,-(best.z-pos.z))*180/Math.PI+360)%360;if(range<25){found.add(best.id);$('status').textContent='Discovered: '+best.type;}else $('status').textContent='Return: '+Math.round(range)+' m · bearing '+Math.round(bearing)+'° · depth '+Math.round(-best.y)+' m';};
 
 // Lightweight ambient life and regulator bubbles; pooled geometry.
-const fishGeo=new THREE.SphereGeometry(1,10,6),fishMat=new THREE.MeshStandardMaterial({color:0x739da8,roughness:.55});
+// Tapered fusiform body with forked tail and dorsal fin in a single mesh.
+function fishGeometry(){
+ const p=[],idx=[],rings=12,sides=10;
+ for(let i=0;i<=rings;i++){const t=i/rings,z=(t-.5)*2.5,r=Math.max(.025,Math.pow(Math.sin(Math.PI*t),.85)*(1-.55*t));for(let j=0;j<sides;j++){const a=j/sides*Math.PI*2;p.push(Math.cos(a)*r*.52,Math.sin(a)*r,z);}}
+ for(let i=0;i<rings;i++)for(let j=0;j<sides;j++){const a=i*sides+j,b=i*sides+(j+1)%sides;idx.push(a,b,a+sides,b,b+sides,a+sides);}
+ function fin(a,b,c){const n=p.length/3;p.push(...a,...b,...c);idx.push(n,n+1,n+2,n+2,n+1,n);}
+ fin([0,0,1.05],[0,.75,1.95],[0,0,1.62]);fin([0,0,1.05],[0,0,1.62],[0,-.75,1.95]);fin([0,.35,-.45],[0,.85,.2],[0,.25,.65]);
+ const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setIndex(idx);g.computeVertexNormals();return g;
+}
+const fishGeo=fishGeometry(),fishMat=new THREE.MeshStandardMaterial({color:0x739da8,roughness:.55});
 const fish=new THREE.InstancedMesh(fishGeo,fishMat,72);fish.frustumCulled=false;scene.add(fish);
 const bubble=new THREE.InstancedMesh(new THREE.SphereGeometry(1,8,6),new THREE.MeshBasicMaterial({color:0xb9e8ef,transparent:true,opacity:.35,depthWrite:false}),48);bubble.frustumCulled=false;scene.add(bubble);
 const dummy=new THREE.Object3D(),bubbleState=Array.from({length:48},()=>({age:99,x:0,y:0,z:0}));let bubbleClock=0,bubbleIndex=0;
@@ -87,7 +96,7 @@ function atmosphere(dt,t,under,depth){
  if(!under){for(const b of bubbleState)b.age=99;return;}
  bubbleClock+=dt;if(bubbleClock>.11&&Math.sin(t*1.5)>0){bubbleClock=0;const b=bubbleState[bubbleIndex++%48];b.age=0;b.x=pos.x+forward.x*.35;b.y=pos.y-.25;b.z=pos.z+forward.z*.35;}
  for(let i=0;i<48;i++){const b=bubbleState[i];b.age+=dt;b.y+=dt*.65;dummy.position.set(b.x+Math.sin(b.age*3+i)*.07,b.y,b.z);dummy.rotation.set(0,0,0);dummy.scale.setScalar(b.age<5?.025+b.age*.012:0);dummy.updateMatrix();bubble.setMatrixAt(i,dummy.matrix);}bubble.instanceMatrix.needsUpdate=true;
- if(fish.visible){const cx=Math.floor(pos.x/100),cz=Math.floor(pos.z/100);for(let i=0;i<72;i++){const group=Math.floor(i/12),a=t*.22+group*1.7+i*.13,x=(cx+.5)*100+Math.cos(a)*22+Math.sin(i*7)*4,z=(cz+.5)*100+Math.sin(a)*22+Math.cos(i*9)*4,y=Math.max(floorHeight(x,z,seed)+3,-25-group*65+Math.sin(a+i)*3);dummy.position.set(x,y,z);dummy.rotation.set(0,-a,0);dummy.scale.set(.18,.12,.48);dummy.updateMatrix();fish.setMatrixAt(i,dummy.matrix);}fish.instanceMatrix.needsUpdate=true;}
+ if(fish.visible){const cx=Math.floor(pos.x/100),cz=Math.floor(pos.z/100);for(let i=0;i<72;i++){const group=Math.floor(i/12),a=t*.22+group*1.7+i*.13,x=(cx+.5)*100+Math.cos(a)*22+Math.sin(i*7)*4,z=(cz+.5)*100+Math.sin(a)*22+Math.cos(i*9)*4,y=Math.max(floorHeight(x,z,seed)+3,-25-group*65+Math.sin(a+i)*3);dummy.position.set(x,y,z);dummy.rotation.set(0,Math.PI/2-a+Math.sin(t*8+i)*.09,0);dummy.scale.set(.32,.32,.32);dummy.updateMatrix();fish.setMatrixAt(i,dummy.matrix);}fish.instanceMatrix.needsUpdate=true;}
 }
 
 
@@ -109,7 +118,7 @@ forward.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.co
 ocean.updateWaves(dt,pos.x,pos.z);const surface=ocean.getWaveHeight(pos.x,pos.z);const bottom=floorHeight(pos.x,pos.z,seed);pos.y=Math.max(bottom+1.5,Math.min(surface+.45,pos.y));if(returning&&pos.y>=surface+.35){returning=false;velocity.y=0;$('status').textContent='Surface reached';}
 vessel.position.set(12,ocean.getWaveHeight(12,0),0);stream();camera.position.copy(pos);camera.position.y+=Math.sin(clock*1.5)*.025;look.copy(camera.position).add(forward);camera.lookAt(look);rig.position.y=Math.sin(clock*2.4)*.018;rig.rotation.z=Math.sin(clock*1.2)*.018;dust.position.set(Math.floor(pos.x/12)*12,Math.floor(pos.y/12)*12,Math.floor(pos.z/12)*12);
 const depth=Math.max(0,surface-pos.y),cameraDepth=Math.max(0,ocean.getWaveHeight(camera.position.x,camera.position.z)-camera.position.y),under=cameraDepth>.1;
-ocean.dome.visible=!under;scene.fog=under?fog:null;waterColor.setRGB(.012*Math.exp(-cameraDepth/180),.16*Math.exp(-cameraDepth/210)+.003,.24*Math.exp(-cameraDepth/260)+.008);scene.background=under?waterColor:null;fog.color.copy(waterColor);fog.density=.012+Math.min(.028,cameraDepth/18000);ambient.intensity=under?1.3*Math.exp(-cameraDepth/100)+.035:1.4;sun.intensity=under?2*Math.exp(-cameraDepth/65):2;rig.visible=under;dust.visible=under;lamp.visible=under&&lights;lamp.position.copy(pos).addScaledVector(right,.35).addScaledVector(forward,.35);lamp.target.position.copy(pos).addScaledVector(forward,30);
+ocean.dome.visible=!under;scene.fog=under?fog:null;waterColor.setRGB(.012*Math.exp(-cameraDepth/18),.115*Math.exp(-cameraDepth/65)+.001,.19*Math.exp(-cameraDepth/110)+.003);scene.background=under?waterColor:null;fog.color.copy(waterColor);fog.density=.018+Math.min(.032,cameraDepth/12000);ambient.intensity=under?1.3*Math.exp(-cameraDepth/100)+.035:1.4;sun.intensity=under?2*Math.exp(-cameraDepth/65):2;rig.visible=under;dust.visible=under;lamp.visible=under&&lights;lamp.position.copy(pos).addScaledVector(right,.35).addScaledVector(forward,.35);lamp.target.position.copy(pos).addScaledVector(forward,30);
 causticTime.value=clock;atmosphere(dt,clock,under,depth);instruments(dt,depth);
 $('readout').textContent=Math.round(depth)+' m · '+zone(depth)+' · clearance '+Math.round(pos.y-bottom)+' m · heading '+Math.round((yaw*180/Math.PI%360+360)%360)+'° · '+found.size+' discoveries · '+habitat(pos.x,pos.z,seed);renderer.render(scene,camera);}
 requestAnimationFrame(frame);
