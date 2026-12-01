@@ -48,7 +48,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
   scene.add(root);
 
   // ---- Bow Spray & Exhaust Smoke Particles (pool-based, zero GC) ----
-  const SPRAY_N = 220;
+  const SPRAY_N = 420;
   const sprayPos = new Float32Array(SPRAY_N * 3);
   const sprayVel = new Float32Array(SPRAY_N * 3);
   const sprayLife = new Float32Array(SPRAY_N);
@@ -59,7 +59,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
     new THREE.PointsMaterial({
       map: glowTex,
       color: 0xe6f6ff,
-      size: 1.85,
+      size: 0.48,
       transparent: true,
       opacity: 0.68,
       depthWrite: false,
@@ -145,6 +145,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
   let wakeT = 0;
   let flickerT = 0;
   let bowRippleCooldown = 0;
+  let sprayBudget=0;
   let wasBowAirborne = false;
   const _wf = { h: 0, nx: 0, ny: 1, nz: 0, vx: 0, vy: 0, vz: 0 };
 
@@ -238,6 +239,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
     const inertiaPitch=BOAT_DIMS.L**2/12*1.35;
     const inertiaRoll=BOAT_DIMS.B**2/12*2.8;
     let frameSlam = 0;
+    let localWaterSpeed=0;
 
     for (let stepIdx = 0; stepIdx < steps; stepIdx++) {
       const cyh = Math.cos(s.h);
@@ -296,6 +298,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
       const meanFlowVy = wVySum * invN;
       const meanFlowVx = wVxSum * invN;
       const meanFlowVz = wVzSum * invN;
+      localWaterSpeed=Math.hypot(s.vx-meanFlowVx,s.vz-meanFlowVz);
 
       const wnLen = Math.hypot(nXSum, nYSum, nZSum) || 1;
       const wnx = nXSum / wnLen;
@@ -456,6 +459,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
       ocean.uniforms.uWake.value[i].set(w ? w.x : 0, w ? w.z : 0, w ? w.l : 0);
     }
     ocean.uniforms.uBoat.value.set(s.x, s.z, -s.h, s.slam);
+    ocean.uniforms.uBoatMotion.value.set(Math.min(1,localWaterSpeed/3),Math.min(1,Math.abs(s.throttle)*netSpeed/3),s.pitch,s.roll);
     ocean.uniforms.uBoatHull.value.set(
       BOAT_DIMS.B * 0.5,
       BOAT_DIMS.L * 0.5,
@@ -466,7 +470,8 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
     // ---- Bow Splashdown Spray Plumes & Shock Ripples ----
     bowRippleCooldown -= dt;
     if (s.slam > 0.12) {
-      const count = Math.ceil(s.slam * 14);
+      sprayBudget+=s.slam*220*dt;
+      const count=Math.min(40,Math.floor(sprayBudget));sprayBudget-=count;
       const bowX = s.x - sn * (L * 0.43);
       const bowZ = s.z - cs * (L * 0.43);
 
@@ -483,7 +488,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
         const along = (Math.random() - 0.35) * 3.8;
         emitSpray(
           bowX + cs * side * (1.2 + Math.random() * 0.8) + sn * along,
-          s.y + 0.4 + Math.random() * 0.7,
+          ocean.getWaveHeight(bowX,bowZ)+0.15+Math.random()*0.35,
           bowZ - sn * side * (1.2 + Math.random() * 0.8) + cs * along,
           s.vx * 0.35 + cs * side * (2.6 + Math.random() * 4.2 * s.slam) + windX * 1.2,
           2.8 + Math.random() * 5.2 * s.slam,

@@ -81,6 +81,7 @@ const envSkyMat = new THREE.ShaderMaterial({
     uCloud: ocean.uniforms.uCloud,
     uFogK: ocean.uniforms.uFogK,
     uRain: ocean.uniforms.uRain,
+    uFlash: ocean.uniforms.uFlash,
   },
   side: THREE.BackSide,
   depthWrite: false,
@@ -261,6 +262,7 @@ resize();
 refreshEnvironment();
 
 // ---- Main Loop ----
+let flash=0, thunderDelay=-1, stormClock=8;
 let last = performance.now();
 let acc = 0;
 let cnt = 0;
@@ -279,6 +281,11 @@ function frame(now) {
   ocean.uniforms.uCloud.value = wxNow[0];
   ocean.uniforms.uFogK.value = wxNow[1];
   ocean.uniforms.uRain.value = wxNow[2];
+  ocean.uniforms.uWindStrength.value=windSpeed*(0.6+wxNow[2]*0.6);
+  flash*=Math.exp(-dt*13);
+  if(wxNow[2]>0.85 && wxNow[0]>0.94){stormClock-=dt;if(stormClock<=0){flash=0.65+Math.random()*0.35;thunderDelay=1+Math.random()*5;stormClock=12+Math.random()*25;}}
+  if(thunderDelay>=0){thunderDelay-=dt;if(thunderDelay<0)audio.thunder();}
+  ocean.uniforms.uFlash.value=flash;
 
   const dayFactor = Math.min(
     1,
@@ -375,14 +382,14 @@ function frame(now) {
     keyLight.color.setRGB(0.55, 0.65, 1);
   }
 
-  hemiLight.intensity = 0.1 + 0.8 * dayFactor * (1 - 0.28 * ovc);
+  hemiLight.intensity = 0.1 + 0.8 * dayFactor * (1 - 0.28 * ovc)+flash*2.5;
 
   const fogLum = (0.06 + 0.94 * dayFactor) * (1 - 0.38 * wxNow[2]);
   sceneFog.color.setRGB(0.52 * fogLum, 0.58 * fogLum, 0.64 * fogLum);
   sceneFog.density = 1 / Math.max(32, 270 - 220 * wxNow[1]);
 
   audio.update(dt, {
-    amp: ocean.uniforms.uAmp.value,
+    amp: Math.hypot(seaAmp,seaSwell),
     rain: wxNow[2],
     wind: windSpeed * (0.6 + wxNow[0] * 0.5 + wxNow[2] * 0.7),
     boatState: boat.state,

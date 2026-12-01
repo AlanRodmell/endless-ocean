@@ -10,6 +10,7 @@ export function createAudioSystem() {
   let engineGain = null;
   let engineOsc = null;
   let engineLfo = null;
+  let enginePulse=null, eventNoise=null, washGain=null, washFilter=null;
   let enabled = false;
   let creakCooldown = 0;
   let splashCooldown = 0;
@@ -42,7 +43,8 @@ export function createAudioSystem() {
     master.gain.value = 0;
     master.connect(ctx.destination);
 
-    const noiseBuf = makeNoiseBuffer(ctx, 4);
+    const noiseBuf = makeNoiseBuffer(ctx, 12);
+    eventNoise=makeNoiseBuffer(ctx,4);
 
     // 1. Ocean Surf (low-passed pink noise)
     const surfSrc = ctx.createBufferSource();
@@ -68,7 +70,8 @@ export function createAudioSystem() {
     windGain = ctx.createGain();
     windGain.gain.value = 0.08;
     windSrc.connect(windFilter).connect(windGain).connect(master);
-    windSrc.start();
+    windSrc.start(0,3.1);
+    const wash=ctx.createBufferSource();wash.buffer=noiseBuf;wash.loop=true;washFilter=ctx.createBiquadFilter();washFilter.type='bandpass';washFilter.frequency.value=520;washFilter.Q.value=0.7;washGain=ctx.createGain();washGain.gain.value=0;wash.connect(washFilter).connect(washGain).connect(master);wash.start(0,6.2);
 
     // 3. Rain patter (high-passed noise)
     const rainSrc = ctx.createBufferSource();
@@ -80,7 +83,7 @@ export function createAudioSystem() {
     rainGain = ctx.createGain();
     rainGain.gain.value = 0.0;
     rainSrc.connect(rainFilter).connect(rainGain).connect(master);
-    rainSrc.start();
+    rainSrc.start(0,8.2);
 
     // 4. Diesel Engine chug (low sawtooth + LFO amplitude throb)
     engineOsc = ctx.createOscillator();
@@ -96,9 +99,10 @@ export function createAudioSystem() {
     engineLfo.frequency.value = 5.5;
     const lfoGain = ctx.createGain();
     lfoGain.gain.value = 0.025;
-    engineLfo.connect(lfoGain).connect(engineGain.gain);
+    enginePulse=ctx.createGain();enginePulse.gain.value=0.75;
+    engineLfo.connect(lfoGain).connect(enginePulse.gain);
 
-    engineOsc.connect(engFilter).connect(engineGain).connect(master);
+    engineOsc.connect(engFilter).connect(enginePulse).connect(engineGain).connect(master);
     engineOsc.start();
     engineLfo.start();
   }
@@ -107,7 +111,7 @@ export function createAudioSystem() {
     if (!ctx || !enabled) return;
     const now = ctx.currentTime;
     const osc = ctx.createBufferSource();
-    osc.buffer = makeNoiseBuffer(ctx, 0.7);
+    osc.buffer = eventNoise;
     const f = ctx.createBiquadFilter();
     f.type = "bandpass";
     f.frequency.setValueAtTime(650 + intensity * 400, now);
@@ -158,13 +162,17 @@ export function createAudioSystem() {
     const now = ctx.currentTime;
 
     // Swell-modulated surf
-    const swellPulse = 0.8 + 0.2 * Math.sin(now * 0.45);
-    surfFilter.frequency.setTargetAtTime(180 + amp * 220 * swellPulse, now, 0.2);
-    surfGain.gain.setTargetAtTime(0.18 + amp * 0.16, now, 0.2);
+    const energy=Math.min(1,Math.sqrt(Math.max(0,amp)/10));
+    const swellPulse=0.8+0.12*Math.sin(now*0.45)+0.08*Math.sin(now*0.71);
+    surfFilter.frequency.setTargetAtTime(180+energy*650*swellPulse,now,0.35);
+    surfGain.gain.setTargetAtTime(0.08+energy*0.24,now,0.35);
+    const wash=Math.min(1,Math.abs(boatState.vy)*0.24+Math.abs(boatState.vr)*0.8+boatState.slam*0.5);
+    washGain.gain.setTargetAtTime(wash*0.22,now,0.18);
+    washFilter.frequency.setTargetAtTime(350+wash*800,now,0.25);
 
     // Wind
     windFilter.frequency.setTargetAtTime(320 + wind * 260, now, 0.25);
-    windGain.gain.setTargetAtTime(0.03 + wind * 0.075, now, 0.25);
+    windGain.gain.setTargetAtTime(Math.min(0.24,0.025+wind*0.055)*(0.85+0.15*Math.sin(now*0.81)), now, 0.25);
 
     // Rain
     rainGain.gain.setTargetAtTime(rain * 0.18, now, 0.25);
@@ -199,127 +207,12 @@ export function createAudioSystem() {
     }
   }
 
-  function playCastWhoosh() {
-    if (!ctx || !enabled) return;
-    const now = ctx.currentTime;
-    const src = ctx.createBufferSource();
-    src.buffer = makeNoiseBuffer(ctx, 0.45);
-    const f = ctx.createBiquadFilter();
-    f.type = "bandpass";
-    f.Q.value = 3.2;
-    f.frequency.setValueAtTime(280, now);
-    f.frequency.exponentialRampToValueAtTime(1350, now + 0.16);
-    f.frequency.exponentialRampToValueAtTime(420, now + 0.36);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.18, now + 0.12);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
-    src.connect(f).connect(g).connect(master);
-    src.start(now);
-    src.stop(now + 0.4);
+  function thunder(){
+    if(!ctx||!enabled)return;const t=ctx.currentTime;
+    const s=ctx.createBufferSource();s.buffer=eventNoise;
+    const f=ctx.createBiquadFilter();f.type="lowpass";f.frequency.setValueAtTime(210,t);f.frequency.exponentialRampToValueAtTime(45,t+3.4);
+    const g=ctx.createGain();g.gain.setValueAtTime(0.001,t);g.gain.linearRampToValueAtTime(0.23,t+0.18);g.gain.exponentialRampToValueAtTime(0.001,t+3.8);
+    s.connect(f).connect(g).connect(master);s.start();s.stop(t+3.9);
   }
-
-  function playBobberPlop(big = false) {
-    if (!ctx || !enabled) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(big ? 190 : 320, now);
-    osc.frequency.exponentialRampToValueAtTime(big ? 580 : 740, now + 0.09);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(big ? 0.16 : 0.1, now + 0.015);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-    osc.connect(g).connect(master);
-    osc.start(now);
-    osc.stop(now + 0.18);
-    if (big) triggerSplash(0.55);
-  }
-
-  let reelTickTimer = 0;
-  function tickReel(dt, speed = 1, tension = 0.3) {
-    if (!ctx || !enabled) return;
-    reelTickTimer -= dt * (8 + speed * 14);
-    if (reelTickTimer > 0) return;
-    reelTickTimer = 1;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = "triangle";
-    osc.frequency.setValueAtTime(900 + tension * 950, now);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.045, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.028);
-    osc.connect(g).connect(master);
-    osc.start(now);
-    osc.stop(now + 0.032);
-  }
-
-  function playCatchChime() {
-    if (!ctx || !enabled) return;
-    const now = ctx.currentTime;
-    const notes = [523.25, 659.25, 783.99];
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      osc.type = "sine";
-      const t0 = now + idx * 0.085;
-      osc.frequency.setValueAtTime(freq, t0);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.001, t0);
-      g.gain.linearRampToValueAtTime(0.11, t0 + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.42);
-      osc.connect(g).connect(master);
-      osc.start(t0);
-      osc.stop(t0 + 0.45);
-    });
-  }
-
-  function playBiteAlert() {
-    if (!ctx || !enabled) return;
-    const now = ctx.currentTime;
-    // Crisp Stardew-inspired two-note "!" alert chirp
-    for (const [offset, f0, f1] of [
-      [0, 660, 880],
-      [0.085, 880, 1175],
-    ]) {
-      const osc = ctx.createOscillator();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(f0, now + offset);
-      osc.frequency.exponentialRampToValueAtTime(f1, now + offset + 0.06);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.001, now + offset);
-      g.gain.linearRampToValueAtTime(0.16, now + offset + 0.012);
-      g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.08);
-      osc.connect(g).connect(master);
-      osc.start(now + offset);
-      osc.stop(now + offset + 0.09);
-    }
-  }
-
-  function playChestDing() {
-    if (!ctx || !enabled) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(1046.5, now);
-    osc.frequency.exponentialRampToValueAtTime(1567.98, now + 0.14);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.14, now + 0.015);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
-    osc.connect(g).connect(master);
-    osc.start(now);
-    osc.stop(now + 0.35);
-  }
-
-  return {
-    setEnabled,
-    isEnabled: () => enabled,
-    update,
-    playCastWhoosh,
-    playBobberPlop,
-    playBiteAlert,
-    playChestDing,
-    tickReel,
-    playCatchChime,
-  };
+  return {setEnabled,isEnabled:()=>enabled,update,thunder};
 }

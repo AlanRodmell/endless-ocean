@@ -25,7 +25,7 @@ function smoothstep(e0, e1, x) {
 
 // Common GLSL sky + lighting + fog functions shared by Ocean & Sky Dome
 export const SKY_GLSL = `
-uniform float uTime, uCloud, uFogK, uRain;
+uniform float uTime, uCloud, uFogK, uRain, uFlash;
 uniform vec3 uSun, uMoon;
 
 float hash(vec2 p) {
@@ -98,7 +98,7 @@ vec3 skyColor(vec3 rd) {
   col = mix(col, cc, clouds(rd) * 0.85);
 
   vec3 fc = vec3(0.55, 0.6, 0.65) * (0.06 + 0.94 * dy) * (1.0 - 0.4 * uRain);
-  return mix(col, fc, uFogK * (1.0 - smoothstep(0.0, 0.6, rd.y) * (1.0 - 0.45 * uFogK)));
+  return mix(col, fc, uFogK * (1.0 - smoothstep(0.0, 0.6, rd.y) * (1.0 - 0.45 * uFogK))) + vec3(0.52,0.65,0.95)*uFlash*(0.25+0.75*clouds(rd));
 }
 
 float fogFactor(float dist) {
@@ -166,6 +166,9 @@ export function createOceanSystem() {
     uCloud: { value: 0.7 },
     uFogK: { value: 0.05 },
     uRain: { value: 0 },
+    uFlash: {value:0},
+    uWindStrength:{value:1},
+    uBoatMotion:{value:new THREE.Vector4()},
     uRot: { value: new THREE.Vector2(1, 0) },
     uWind: { value: new THREE.Vector2(Math.cos(WIND_ANGLE), Math.sin(WIND_ANGLE)) },
     uLampPos: { value: new THREE.Vector3() },
@@ -258,6 +261,8 @@ void main() {
       `
 uniform float uAmp, uChop, uBig;
 uniform vec2 uWind, uOrigin;
+uniform float uWindStrength;
+uniform vec4 uBoatMotion;
 uniform vec4 uBoat, uBoatHull;
 uniform vec3 uWake[24];
 uniform vec4 uRipples[${RIPPLE_COUNT}];
@@ -299,7 +304,9 @@ void main() {
 
   vec2 g1 = grad(p * 0.55 + uWind * uTime * 0.48);
   vec2 g2 = grad(p * 1.85 - vec2(uWind.y, -uWind.x) * uTime * 0.34);
-  vec3 N = normalize(vN + vec3(g1.x * 0.1 + g2.x * 0.06, 0.0, g1.y * 0.1 + g2.y * 0.06) * fade);
+  vec2 g3=grad(p*5.2+uWind*uTime*0.73);
+  float detail=mix(0.15,1.25,clamp(uWindStrength/2.0,0.0,1.0));
+  vec3 N = normalize(vN + vec3(g1.x * 0.1 + g2.x * 0.06+g3.x*0.025, 0.0, g1.y * 0.1 + g2.y * 0.06+g3.y*0.025) * fade*detail);
 
   // Raindrop rings
   if (uRain > 0.01) {
@@ -342,7 +349,9 @@ void main() {
   float hn = clamp(vH / (2.2 * uAmp + 3.2 * uBig + 0.001) + 0.5, 0.0, 1.0);
   vec3 deepCol = vec3(0.003, 0.025, 0.058);
   vec3 shallowTint = vec3(0.015, 0.17, 0.21);
-  vec3 body = mix(deepCol, shallowTint, clamp(hn * hn * 1.35 + (1.0 - ndv) * 0.12, 0.0, 1.0)) * (0.14 + 0.86 * dy);
+  float opticalDepth=0.5+2.5*(1.0-hn)+1.8*(1.0-ndv);
+  vec3 transmission=exp(-vec3(1.15,0.38,0.18)*opticalDepth);
+  vec3 body = (deepCol + shallowTint*transmission*0.62) * (0.14 + 0.86 * dy);
 
   float sss = pow(clamp(dot(V, -L + N * 0.35) * 0.5 + 0.5, 0.0, 1.0), 4.0) * smoothstep(0.5, 0.85, hn);
   body += vec3(0.03, 0.28, 0.24) * sss * dy * 1.65;
@@ -353,7 +362,15 @@ void main() {
   vec3 H = normalize(L + V);
   float ndh = max(dot(N, H), 0.0);
   float F2 = 0.02 + 0.98 * pow(1.0 - max(dot(H, V), 0.0), 5.0);
-  col += sc * F2 * (140.0 * pow(ndh, 850.0) + 0.65 * pow(ndh, 55.0)) * max(dot(N, L), 0.0) * 0.5;
+  float rough=mix(0.035,0.22,clamp(uWindStrength/2.5,0.0,1.0));
+  float a2=rough*rough;
+  float denom=ndh*ndh*(a2-1.0)+1.0;
+  float D=a2/max(0.0001,3.14159*denom*denom);
+  float ndl=max(dot(N,L),0.0);
+  float k=rough*0.5;
+  float G=ndv/(ndv*(1.0-k)+k)*ndl/max(0.001,ndl*(1.0-k)+k);
+  col += sc*min(18.0,D*G*F2/max(0.08,4.0*ndv))*0.65;
+  col += vec3(0.09,0.14,0.24)*uFlash;
 
   // Warm boat deck-lamp reflection on nearby water (huge at dusk/night)
   vec3 toLamp = uLampPos - vWorld;
@@ -372,7 +389,8 @@ void main() {
   float fn = noise(p * 1.3 + vec2(3.0, uTime * 0.08)) * 0.6 + noise(p * 3.1 - uTime * 0.16) * 0.4;
   float crestFoam = smoothstep(0.22, 0.52, z + (fn - 0.5) * 0.08);
   float trailFoam = smoothstep(0.26, 0.56, zTrail + (fn - 0.5) * 0.08) * 0.42;
-  float foam = max(crestFoam, trailFoam) * (1.0 - smoothstep(220.0, 580.0, dist) * 0.55);
+  float lace=fbm2(p*2.8-uWind*uTime*0.14);
+  float foam = max(crestFoam, trailFoam*mix(0.3,1.0,smoothstep(0.3,0.65,lace))) * (1.0 - smoothstep(220.0, 580.0, dist) * 0.55);
   vec3 foamCol = vec3(0.88, 0.93, 0.96) * (0.06 + 0.85 * dy * (0.5 + 0.5 * max(L.y, 0.0)));
   col = mix(col, foamCol, foam * 0.9);
 
@@ -381,7 +399,12 @@ void main() {
   if (dot(bp, bp) < 4200.0) {
     float m = length(vec2(bl.x / max(halfBeam + 0.25, 0.6), bl.y / (uBoatHull.y + 0.45)));
     float ringW = 1.28 + uBoat.w * 0.48;
-    bfoam = smoothstep(0.78, 0.94, m) * (1.0 - smoothstep(1.02, ringW, m)) * (0.55 + 0.45 * fn) * (0.9 + uBoat.w * 0.6);
+    float contact=1.0-smoothstep(0.15,1.5,abs(vWorld.y-uBoatHull.z));
+    bfoam = smoothstep(0.78, 0.94, m) * (1.0 - smoothstep(1.02, ringW, m)) * (0.25 + 0.75 * fn) * contact * (0.18+0.5*uBoatMotion.x+uBoat.w*0.5);
+    float aft=max(0.0,bl.y-uBoatHull.y);
+    float wakeEdge=abs(abs(bl.x)-(uBoatHull.x*0.5+aft*0.35));
+    float wakeV=(1.0-smoothstep(0.15,1.4+aft*0.035,wakeEdge))*smoothstep(0.0,3.0,aft)*(1.0-smoothstep(12.0,55.0,aft))*uBoatMotion.y;
+    bfoam=max(bfoam,wakeV*fn*0.55);
     for (int i = 0; i < 24; i++) {
       vec3 w = uWake[i];
       if (w.z > 0.01) {
@@ -431,6 +454,7 @@ void main() {
       uCloud: uniforms.uCloud,
       uFogK: uniforms.uFogK,
       uRain: uniforms.uRain,
+      uFlash: uniforms.uFlash,
     },
     side: THREE.BackSide,
     depthWrite: false,
