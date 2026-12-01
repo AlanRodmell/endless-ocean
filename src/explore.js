@@ -1,8 +1,8 @@
-import {starfishGeometry,urchinGeometry} from './marineAssets.js?v=0.2.11';
+import {starfishGeometry,urchinGeometry,archGeometry,kelpBladeGeometry} from './marineAssets.js?v=0.2.12';
 import * as THREE from 'three';
 import {createOceanSystem} from './ocean.js';
 import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js?v=0.2.9';
-const VERSION='0.2.11';
+const VERSION='0.2.12';
 const $=id=>document.getElementById(id),canvas=$('c');
 $('version').textContent=' / v'+VERSION;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,stencil:true});
@@ -90,7 +90,7 @@ const habitatMeshes=new Map();
 function weatheredRock(){const g=new THREE.SphereGeometry(1.6,32,20),p=g.attributes.position;for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i),f=1+.18*Math.sin(x*1.7+y*1.1)*Math.cos(z*2.2)+.035*Math.sin(z*5+x*3);p.setXYZ(i,x*f,y*f*.65,z*f*1.2);}g.computeVertexNormals();return g;}
 function kelpGeometry(){const p=[],idx=[];for(let blade=0;blade<7;blade++){const angle=blade*2.399,base=p.length/3;for(let j=0;j<=18;j++){const t=j/18,y=-2.5+t*(3.3+blade*.23),w=.24*Math.pow(Math.sin(Math.PI*t),.7),bend=t*t*(.55+blade*.07),cx=Math.cos(angle)*bend,cz=Math.sin(angle)*bend;for(const s of [-1,1])p.push(cx+s*w*Math.sin(angle),y,cz-s*w*Math.cos(angle)+.08*Math.sin(t*15+blade));if(j){const a=base+j*2;idx.push(a-2,a-1,a,a-1,a+1,a);}}}const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setIndex(idx);g.computeVertexNormals();return g;}
 const habitatAssets={
- kelp:[kelpGeometry(),new THREE.MeshStandardMaterial({color:0x526b28,roughness:.75,side:THREE.DoubleSide})],
+ kelp:[kelpBladeGeometry(),new THREE.MeshStandardMaterial({color:0x526b28,roughness:.75,side:THREE.DoubleSide})],
  vent:[new THREE.CylinderGeometry(.65,1.3,5,7),new THREE.MeshStandardMaterial({color:0x4a3931,roughness:1})],
  glow:[new THREE.IcosahedronGeometry(.8,1),new THREE.MeshStandardMaterial({color:0x267c85,emissive:0x1bc9bf,emissiveIntensity:1.5})],
  rock:[weatheredRock(),new THREE.MeshStandardMaterial({color:0x646961,roughness:1,bumpMap:sedimentTexture,bumpScale:.12})]
@@ -151,6 +151,14 @@ const reefAssets=[
  [starfishGeometry(),new THREE.MeshStandardMaterial({color:0xb66a38,roughness:.9,side:THREE.DoubleSide})],
  [urchinGeometry(),new THREE.MeshStandardMaterial({color:0x493044,roughness:.85})]
 ];
+const archGeo=archGeometry();
+function addArches(group,i,j){
+ if(Math.abs(i)>1||Math.abs(j)>1)return;
+ const sites=[[-19,-28],[35,-42],[-42,24],[55,36]],items=sites.filter(([x,z])=>Math.floor(x/size)===i&&Math.floor(z/size)===j);
+ if(!items.length)return;
+ const mesh=new THREE.InstancedMesh(archGeo,detailRock,items.length),obj=new THREE.Object3D();
+ items.forEach(([x,z],k)=>{const y=floorHeight(x,z,seed),a=hash(i+k,j,seed+108)*Math.PI*2;obj.position.set(x,y-.45,z);obj.rotation.y=a;obj.scale.setScalar(1.3+hash(i,j+k,seed+109)*.8);obj.updateMatrix();mesh.setMatrixAt(k,obj.matrix);});group.add(mesh);
+}
 function populateReef(group,i,j){
  if(Math.abs(i)>1||Math.abs(j)>1)return;
  const buckets=[[],[],[],[],[],[]],obj=new THREE.Object3D(),color=new THREE.Color();
@@ -163,7 +171,7 @@ function populateHabitat(key,i,j){
  const objects=habitatObjects(i,j,seed),group=new THREE.Group();
  for(const type of Object.keys(habitatAssets)){const items=objects.filter(o=>o.type===type);if(!items.length)continue;const [geo,mat]=habitatAssets[type],mesh=new THREE.InstancedMesh(geo,mat,items.length),obj=new THREE.Object3D();
  items.forEach((o,k)=>{obj.position.set(o.x,o.y+(type==='kelp'||type==='vent'?2.5*o.scale:.5),o.z);obj.scale.setScalar(o.scale);obj.rotation.set(0,k*2.4,type==='kelp'?.12:0);obj.updateMatrix();mesh.setMatrixAt(k,obj.matrix);});group.add(mesh);}
- addGravel(group,i,j);populateReef(group,i,j);scene.add(group);habitatMeshes.set(key,group);
+ addGravel(group,i,j);populateReef(group,i,j);addArches(group,i,j);scene.add(group);habitatMeshes.set(key,group);
 }
 
 function stream(){const cx=Math.floor(pos.x/size),cz=Math.floor(pos.z/size);for(let i=cx-2;i<=cx+2;i++)for(let j=cz-2;j<=cz+2;j++){const key=i+':'+j;if(terrain.has(key))continue;
