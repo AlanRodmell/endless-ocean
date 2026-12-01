@@ -259,11 +259,16 @@ let naturalWeather=false,weatherClock=0;
 const weatherSequence=["sunny","cloudy","rain","storm","rain","cloudy","fog","sunny"];
 let weatherIndex=1;
 $("wx").onchange = (e) => {naturalWeather=e.target.value==="auto";weatherClock=0;wxTgt=naturalWeather?WEATHER[weatherSequence[weatherIndex]]:WEATHER[e.target.value];envDirtyTimer=0;};
-const seaPresets={calm:[0.3,0.65,0.6,"sunny",0.5,4,6,0.04],moderate:[1.6,0.8,1.8,"cloudy",1,7,9,0.04],rough:[3.4,1,4.2,"rain",1.4,8,11,0.055],storm:[4.5,1,10.0,"storm",2,9,12,0.065],extreme:[6.0,1,15.0,"storm",2.4,10,14,0.06]};
-let windPeriod=7,swellPeriod=9,shortEnergy=0.04,targetWindPeriod=7,targetSwellPeriod=9,targetShortEnergy=0.04;
-$("seaPreset").onchange=e=>{const p=seaPresets[e.target.value];if(!p)return;[baseAmp,baseChop,baseBig]=p;windSpeed=p[4];targetWindPeriod=p[5];targetSwellPeriod=p[6];targetShortEnergy=p[7];$('swellPeriod').value=p[6];$('swellPeriodValue').textContent=p[6];naturalWeather=false;wxTgt=WEATHER[p[3]];$("wx").value=p[3];$("amp").value=baseAmp;$("chop").value=baseChop;$("big").value=baseBig;$("spd").value=windSpeed;};
-let localLength=16,localHeight=1,grouping=0.35;
-for(const id of ['localLength','localHeight','swellPeriod','grouping']){$(id).oninput=()=>{if(id==='swellPeriod')targetSwellPeriod=+$(id).value;$(id+'Value').textContent=$(id).value;};}
+const seaPresets={calm:[0.3,0.65,0.6,"sunny",0.5],moderate:[1.6,0.8,1.8,"cloudy",1],rough:[3.5,0.9,3.6,"rain",1.4],storm:[4.5,1,5.5,"storm",2]};
+$("seaPreset").onchange=e=>{const p=seaPresets[e.target.value];if(!p)return;[baseAmp,baseChop,baseBig]=p;windSpeed=p[4];naturalWeather=false;wxTgt=WEATHER[p[3]];$("wx").value=p[3];$("amp").value=baseAmp;$("chop").value=baseChop;$("big").value=baseBig;$("spd").value=windSpeed;if(calibration){seaAmp=baseAmp;seaSwell=baseBig;seaChop=baseChop;resetCalibration();}};
+let calibration=false,calX=0,calZ=0;
+const gauge=new THREE.Group();
+const pole=new THREE.Mesh(new THREE.CylinderGeometry(.16,.16,40,12),new THREE.MeshBasicMaterial({color:0xf4f4f4,fog:false}));gauge.add(pole);
+for(let y=-20;y<=20;y++){const mark=new THREE.Mesh(new THREE.BoxGeometry(y%5===0?2.5:1,.12,.3),new THREE.MeshBasicMaterial({color:y===0?0x00ffcc:y%5===0?0xffaa33:0xffffff,fog:false}));mark.position.y=y;gauge.add(mark);}
+gauge.visible=false;scene.add(gauge);
+function resetCalibration(){calX=boat.state.x;calZ=boat.state.z;gauge.position.set(calX+12,0,calZ);ocean.resetWavePhases(calX,calZ);largestRange=0;diagnosticClock=2;}
+$("calibration").onchange=e=>{calibration=e.target.checked;gauge.visible=calibration;if(calibration){setOnDeck(false);seaAmp=baseAmp;seaSwell=baseBig;seaChop=baseChop;resetCalibration();}};
+$("resetCalibration").onclick=()=>{if(calibration)resetCalibration();};
 let diagnosticClock=0,measuredSea={hs:0,range:0},largestRange=0;
 let seaAmp=baseAmp*WEATHER.cloudy[3],seaSwell=baseBig+WEATHER.cloudy[5],seaChop=baseChop;
 
@@ -333,15 +338,11 @@ function frame(now) {
     3;
 
   ocean.uniforms.uRot.value.set(1, 0); // fixed wave headings preserve phase continuity
-  const targetAmp=Math.max(0.05,baseAmp*wxNow[3]*(1+wob(0.09,0.047,0.131,1.3)*0.15*vari));
-  const groupPulse=1+grouping*0.35*(Math.sin(driftT*0.19)+0.45*Math.sin(driftT*0.31+1.2));
-  const targetSwell=Math.max(0,(baseBig+wxNow[5])*groupPulse);
-  windPeriod+=(targetWindPeriod-windPeriod)*(1-Math.exp(-dt*0.10));swellPeriod+=(targetSwellPeriod-swellPeriod)*(1-Math.exp(-dt*0.07));shortEnergy+=(targetShortEnergy-shortEnergy)*(1-Math.exp(-dt*0.10));
-  localLength+=(+$('localLength').value-localLength)*(1-Math.exp(-dt*.35));localHeight+=(+$('localHeight').value-localHeight)*(1-Math.exp(-dt*.35));grouping+=(+$('grouping').value-grouping)*(1-Math.exp(-dt*.35));
-  ocean.setSeaPeriods(windPeriod,swellPeriod,shortEnergy,localLength,localHeight);
+  const targetAmp=calibration?baseAmp:Math.max(0.05,baseAmp*wxNow[3]*(1+wob(0.09,0.047,0.131,1.3)*0.15*vari));
+  const targetSwell=calibration?baseBig:Math.max(0,baseBig+wxNow[5]);
   seaAmp+=(targetAmp-seaAmp)*(1-Math.exp(-dt*0.12));
   seaSwell+=(targetSwell-seaSwell)*(1-Math.exp(-dt*0.06));
-  seaChop+=(baseChop*wxNow[4]-seaChop)*(1-Math.exp(-dt*0.2));
+  seaChop+=((calibration?baseChop:baseChop*wxNow[4])-seaChop)*(1-Math.exp(-dt*0.2));
   ocean.uniforms.uAmp.value=seaAmp;
   ocean.uniforms.uBig.value=seaSwell;
   ocean.uniforms.uChop.value=ocean.limitChop(Math.min(1,Math.max(0,seaChop)),seaAmp,seaSwell);
@@ -361,7 +362,7 @@ function frame(now) {
     }
   }
 
-  ocean.updateWaves(dt, boat.state.x, boat.state.z);
+  ocean.updateWaves(dt, calibration?calX:boat.state.x, calibration?calZ:boat.state.z);
 
   const fwdKey = keys.KeyW || keys.ArrowUp ? 1 : 0;
   const revKey = keys.KeyS || keys.ArrowDown ? 1 : 0;
@@ -388,6 +389,7 @@ function frame(now) {
     const x=camTarget.x+dist*Math.cos(pitch)*Math.sin(yaw),z=camTarget.z+dist*Math.cos(pitch)*Math.cos(yaw);
     camera.position.set(x,Math.max(ocean.getWaveHeight(x,z)+(camPreset==="water"?0.45:1.8),camTarget.y+dist*Math.sin(pitch)),z);camera.up.set(0,1,0);camera.lookAt(camTarget);
   }
+  if(calibration){camera.position.set(calX+65,23,calZ+75);camera.up.set(0,1,0);camera.lookAt(calX,0,calZ);}
   ocean.dome.position.copy(camera.position);
 
   // Sync directional + hemisphere light + boat shadow camera + matched fog
@@ -432,7 +434,7 @@ function frame(now) {
   // HUD & Adaptive Resolution
   acc += wallDt;
   cnt++;
-  diagnosticClock+=dt;if(diagnosticClock>=2){diagnosticClock=0;measuredSea=ocean.measureSea(boat.state.x,boat.state.z);largestRange=Math.max(largestRange,measuredSea.range);}
+  diagnosticClock+=dt;if(diagnosticClock>=2){diagnosticClock=0;measuredSea=ocean.measureSea(calibration?calX:boat.state.x,calibration?calZ:boat.state.z);largestRange=Math.max(largestRange,measuredSea.range);}
   if (cnt % 6 === 0) {
     const kts = Math.hypot(boat.state.vx, boat.state.vz) * 1.944;
     const modeTag =
@@ -446,7 +448,7 @@ function frame(now) {
     const wx = Math.round(boat.state.worldX + boat.state.x);
     const wz = Math.round(boat.state.worldZ + boat.state.z);
     $("waveStats").textContent=`Sampled Hs ${measuredSea.hs.toFixed(1)} m · surface range ${measuredSea.range.toFixed(1)} m · session max ${largestRange.toFixed(1)} m`;
-    $("pos").textContent = `Estimated Hs ${Math.hypot(seaAmp,seaSwell).toFixed(1)} m · swell ${swellPeriod.toFixed(1)} s · drift ${wx} m, ${wz} m`;
+    $("pos").textContent = `Estimated Hs ${Math.hypot(seaAmp,seaSwell).toFixed(1)} m · drift ${wx} m, ${wz} m`;
   }
   if (cnt === 45) {
     const avg = acc / cnt;

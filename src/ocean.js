@@ -1,13 +1,13 @@
 import * as THREE from "three";
 import {createSpectralBand} from "./spectral.js";
-import {groupAmplitudes,periodToWavelength,mixedAmplitudes,localSeaAmplitudes,surfaceStatistics,crestShape} from "./waveSpectrum.js";
+import {groupAmplitudes,surfaceStatistics} from "./waveSpectrum.js";
 
 // ---- Shared Gerstner wave spectrum ----
 export const WIND_ANGLE = 0.5;
 // Directional, discrete deep-water spectrum: local wind sea and independent swell.
 const WIND_WAVES = 18;
-const WAVELENGTHS = [5,7,10,14,19,25,33,43,55,70,90,115,145,180,225,280,350,440,45,70,105,150,205,270,350,450,570];
-const DIR_OFFSETS = [-1.1,0.85,-0.65,0.45,-0.3,0.15,0,-0.42,0.55,-0.16,0.28,-0.8,0.7,-0.25,0.35,-0.18,0.42,-0.5,0.9,0.72,0.55,0.85,1.1,0.6,0.82,0.65,0.95];
+const WAVELENGTHS = [5,7,9,12,15,19,24,30,38,48,61,76,95,120,150,44,67,105,120,155,190,235,290,360];
+const DIR_OFFSETS = [-1.1,0.85,-0.65,0.45,-0.3,0.15,0,-0.42,0.55,-0.16,0.28,-0.8,0.7,-0.25,0.35,1.15,-1.2,0.95,0.9,0.72,0.55,0.85,1.1,0.6];
 const TWO_PI = Math.PI * 2;
 const GRAVITY = 9.81;
 export const WAVE_COUNT = WAVELENGTHS.length;
@@ -148,11 +148,7 @@ export function createOceanSystem() {
   const detailBand=createSpectralBand({n:64,length:64,peak:16,minL:5,maxL:28,heading:0.5,seed:121,gamma:2});
   const makeTexture=(b,field)=>{const t=new THREE.DataTexture(b[field],b.n,b.n,THREE.RGBAFormat,THREE.FloatType);t.minFilter=t.magFilter=THREE.NearestFilter;t.generateMipmaps=false;t.needsUpdate=true;return t;};
   const detailTexture=makeTexture(detailBand,'data');
-  let hybridEnabled=true,spectralTime=0,windPeak=42,swellPeak=210;
-  let lastWindPeak=-1,lastSwellPeak=-1,lastLocalShare=-1;
-  let localShare=0.14,localPeak=16,lastLocalPeak=-1;
-  function setSeaPeriods(windPeriod,swellPeriod,shortEnergy,localLength=16,localHeight=1){windPeak=periodToWavelength(windPeriod);swellPeak=periodToWavelength(swellPeriod);localShare=Math.min(0.40,(0.08+shortEnergy*2.6)*localHeight*localHeight);localPeak=localLength;}
-  function updateStandardSpectrum(){if(Math.abs(windPeak-lastWindPeak)<0.25&&Math.abs(swellPeak-lastSwellPeak)<0.25&&Math.abs(localShare-lastLocalShare)<0.002&&Math.abs(localPeak-lastLocalPeak)<0.15)return;lastWindPeak=windPeak;lastSwellPeak=swellPeak;lastLocalShare=localShare;lastLocalPeak=localPeak;const a=[...localSeaAmplitudes(WIND_LENGTHS,windPeak,localShare,localPeak),...mixedAmplitudes(SWELL_LENGTHS,swellPeak,0.40,Math.min(110,swellPeak*0.65),0.48,0.18)];for(let i=0;i<WAVE_COUNT;i++){waves[i].baseAmp=a[i];uW[i].w=a[i];}}
+  let hybridEnabled=true,spectralTime=0;
   const shortOffset=new THREE.Vector2();
   function setWaveModel(name){hybridEnabled=name!=="gerstner";uniforms.uHybrid.value=hybridEnabled?1:0;}
 
@@ -172,7 +168,7 @@ export function createOceanSystem() {
     uChop: { value: 0.75 },
     uBig: { value: 0.55 },
     uW: { value: uW },
-    uHybrid:{value:1},uSpecC:{value:detailTexture},uShortOffset:{value:shortOffset},uCrest:{value:0},
+    uHybrid:{value:1},uSpecC:{value:detailTexture},uShortOffset:{value:shortOffset},
     uPhase: { value: uPhase },
     uOff: { value: new THREE.Vector2() }, // Snapped grid origin in local world space
     uOrigin: { value: new THREE.Vector2() }, // Floating-origin world accumulator for texture/noise continuity
@@ -209,7 +205,7 @@ uniform float uAmp, uChop, uBig;
 uniform vec4 uW[${WAVE_COUNT}];
 uniform float uPhase[${WAVE_COUNT}];
 uniform vec2 uRot, uOff, uFocus;
-uniform float uHybrid,uCrest;
+uniform float uHybrid;
 uniform sampler2D uSpecC;
 uniform vec2 uShortOffset;
 vec4 spectralSample(sampler2D tex,vec2 p,float L){
@@ -257,11 +253,6 @@ void main() {
   }
 
   if(uHybrid>0.5){vec4 micro=spectralSample(uSpecC,p.xz+uShortOffset,64.0);tx.y+=micro.z;tz.y+=micro.w;}
-  // Bound second-order crest sharpening, preserving broad troughs and shared geometry.
-  float crestScale=1.0+uCrest*o.y;
-  float crestDerivative=1.0+2.0*uCrest*o.y;
-  o.y*=crestScale;
-  tx.y*=crestDerivative;tz.y*=crestDerivative;
   vec3 wp = p + o;
 
   // Hull displacement pocket: smoothly depress ocean vertices inside the hull planform
@@ -274,7 +265,7 @@ void main() {
     float hb = hullHalfBeam(tHull);
     float rx = abs(bl.x) / max(hb, 0.25);
     float rz = abs(bl.y) / uBoatHull.y;
-    float inside = (1.0 - smoothstep(0.74, 0.96, rx)) * (1.0 - smoothstep(0.88, 0.98, rz));
+    float inside = (1.0 - smoothstep(0.68, 1.0, rx)) * (1.0 - smoothstep(0.84, 1.0, rz));
     if (inside > 0.001) {
       float keelFloor = uBoatHull.z - 0.65;
       wp.y = mix(wp.y, min(wp.y, keelFloor), inside);
@@ -471,7 +462,7 @@ void main() {
   function geometryFor(quality){
     if(geometries.has(quality))return geometries.get(quality);
     const seg=quality==="low"?180:quality==="high"?380:280;
-    const center=quality==="high"?0.055:quality==="low"?0.14:0.075;
+    const center=quality==="high"?0.11:quality==="low"?0.22:0.16;
     const geo=new THREE.PlaneGeometry(2,2,seg,seg).rotateX(-Math.PI/2);
     const pa=geo.attributes.position;
     for(let i=0;i<pa.count;i++){const u=pa.getX(i),v=pa.getZ(i);pa.setX(i,R*(center*u+(1-center)*u*Math.abs(u)));pa.setZ(i,R*(center*v+(1-center)*v*Math.abs(v)));}
@@ -565,7 +556,6 @@ void main() {
     const amp = uniforms.uAmp.value;
     const big = uniforms.uBig.value;
 
-    updateStandardSpectrum();
     // Keep uTime bounded for noise shaders while wrapping wave phases cleanly
     uniforms.uTime.value = (uniforms.uTime.value + dtWave) % 36000;
     uniforms.uFocus.value.set(focusX, focusZ);
@@ -587,8 +577,7 @@ void main() {
     }
 
     spectralTime+=dtWave;
-    if(hybridEnabled){detailBand.setPeak(localPeak);detailBand.update(spectralTime,Math.min(0.65,amp*0.16));detailTexture.needsUpdate=true;}
-    uniforms.uCrest.value=0.22*Math.min(1,big/8)/Math.max(1,waves.reduce((sum,w)=>sum+Math.abs(w.amp),0));
+    if(hybridEnabled){detailBand.update(spectralTime,Math.min(0.65,amp*0.16));detailTexture.needsUpdate=true;}
     // Near-field foam parcels persist after formation and follow local flow.
     if(quality!=="low"){
       for(const fp of uniforms.uFoamPatches.value){if(fp.w<=0)continue;const f=sampleWaveField(fp.x,fp.y,foamSample,1);fp.x+=(f.vx*0.45+uniforms.uWind.value.x*0.15)*dtWave;fp.y+=(f.vz*0.45+uniforms.uWind.value.y*0.15)*dtWave;fp.z+=dtWave*0.28;fp.w=Math.max(0,fp.w-dtWave*0.14);}
@@ -684,7 +673,6 @@ void main() {
       vz += w.dz * ch * a * w.omega * s;
     }
 
-    const shaped=crestShape(h,uniforms.uCrest.value);h=shaped.height;txY*=shaped.derivative;tzY*=shaped.derivative;vy*=shaped.derivative;
     const nx=tzY*txZ-tzZ*txY,ny=tzZ*txX-tzX*txZ,nz=tzX*txY-tzY*txX;
     const nLen = Math.hypot(nx, ny, nz) || 1;
     out.h = h;
@@ -699,10 +687,10 @@ void main() {
   }
 
   function limitChop(requested,windHs,swellHs){
-    updateStandardSpectrum();
     let steep=0;for(const w of waves)steep+=w.k*w.baseAmp*(w.isBig?swellHs:windHs);
-    return Math.min(requested,0.85/Math.max(steep,0.001));
+    return Math.min(requested,0.78/Math.max(steep,0.001));
   }
+  function resetWavePhases(x,z){for(let i=0;i<WAVE_COUNT;i++){const w=waves[i];w.phase=((i*2.399963229728653+0.7+w.k*(w.dx*x+w.dz*z))%TWO_PI+TWO_PI)%TWO_PI;uPhase[i]=w.phase;}spectralTime=0;shortOffset.set(-x,-z);}
   const diagnosticHeights=new Float64Array(256);
   function measureSea(x,z){for(let i=0;i<256;i++){const a=i*2.399963229728653,r=18+Math.sqrt((i+.5)/256)*380;diagnosticHeights[i]=sampleWaveField(x+Math.cos(a)*r,z+Math.sin(a)*r,_out,3).h;}return surfaceStatistics(diagnosticHeights);}
   function getWaveHeight(x, z) {
@@ -721,9 +709,9 @@ void main() {
     sampleWaveField,
     getWaveHeight,
     measureSea,
+    resetWavePhases,
     limitChop,
     setQuality,
     setWaveModel,
-    setSeaPeriods,
   };
 }
