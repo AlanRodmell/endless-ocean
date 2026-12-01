@@ -1,0 +1,141 @@
+{
+  "rock_face_01": {
+    "status": "ok",
+    "path": "geology/rock_face_01/rock_face_01.gltf",
+    "source": "https://polyhaven.com/a/rock_face_01"
+  },
+  "namaqualand_cliff_02": {
+    "status": "ok",
+    "path": "geology/namaqualand_cliff_02/namaqualand_cliff_02.gltf",
+    "source": "https://polyhaven.com/a/namaqualand_cliff_02"
+  },
+  "boulder_01": {
+    "status": "ok",
+    "path": "geology/boulder_01/boulder_01.gltf",
+    "source": "https://polyhaven.com/a/boulder_01"
+  },
+  "rock_09": {
+    "status": "ok",
+    "path": "geology/rock_09/rock_09.gltf",
+    "source": "https://polyhaven.com/a/rock_09"
+  },
+  "sand_rocks_small_01": {
+    "status": "ok",
+    "path": "geology/sand_rocks_small_01/sand_rocks_small_01.gltf",
+    "source": "https://polyhaven.com/a/sand_rocks_small_01"
+  },
+  "coast_rocks_01": {
+    "status": "ok",
+    "path": "geology/coast_rocks_01/coast_rocks_01.gltf",
+    "source": "https://polyhaven.com/a/coast_rocks_01"
+  },
+  "coast_rocks_02": {
+    "status": "ok",
+    "path": "geology/coast_rocks_02/coast_rocks_02.gltf",
+    "source": "https://polyhaven.com/a/coast_rocks_02"
+  },
+  "coastal_cliff_01": {
+    "status": "ok",
+    "path": "geology/coastal_cliff_01/coastal_cliff_01.gltf",
+    "source": "https://polyhaven.com/a/coastal_cliff_01"
+  },
+  "coast_rocks_03": {
+    "status": "ok",
+    "path": "geology/coast_rocks_03/coast_rocks_03.gltf",
+    "source": "https://polyhaven.com/a/coast_rocks_03"
+  },
+  "coast_line_01": {
+    "status": "ok",
+    "path": "geology/coast_line_01/coast_line_01.gltf",
+    "source": "https://polyhaven.com/a/coast_line_01"
+  },
+  "coastal_cliff_02": {
+    "status": "ok",
+    "path": "geology/coastal_cliff_02/coastal_cliff_02.gltf",
+    "source": "https://polyhaven.com/a/coastal_cliff_02"
+  },
+  "coast_line_02": {
+    "status": "ok",
+    "path": "geology/coast_line_02/coast_line_02.gltf",
+    "source": "https://polyhaven.com/a/coast_line_02"
+  },
+  "coast_land_rocks_03": {
+    "status": "ok",
+    "path": "geology/coast_land_rocks_03/coast_land_rocks_03.gltf",
+    "source": "https://polyhaven.com/a/coast_land_rocks_03"
+  },
+  "coast_land_rocks_02": {
+    "status": "ok",
+    "path": "geology/coast_land_rocks_02/coast_land_rocks_02.gltf",
+    "source": "https://polyhaven.com/a/coast_land_rocks_02"
+  },
+  "coast_land_rocks_04": {
+    "status": "ok",
+    "path": "geology/coast_land_rocks_04/coast_land_rocks_04.gltf",
+    "source": "https://polyhaven.com/a/coast_land_rocks_04"
+  },
+  "ship-anchor": {
+    "status": "ok",
+    "path": "wrecks/ship-anchor.glb",
+    "source": "https://tevy.dev/models/ship-anchor",
+    "bytes": 1595436
+  },
+  "shipwreck-bow": {
+    "status": "ok",
+    "path": "wrecks/shipwreck-bow.glb",
+    "source": "https://tevy.dev/models/shipwreck-bow",
+    "bytes": 2542564
+  },
+  "shipwreck-midship": {
+    "status": "ok",
+    "path": "wrecks/shipwreck-midship.glb",
+    "source": "https://tevy.dev/models/shipwreck-midship",
+    "bytes": 2412668
+  },
+  "namaqualand_boulder_02": {
+    "status": "ok",
+    "path": "geology/namaqualand_boulder_02/namaqualand_boulder_02.gltf",
+    "source": "https://polyhaven.com/a/namaqualand_boulder_02"
+  },
+  "namaqualand_cliff_01": {
+    "status": "ok",
+    "path": "geology/namaqualand_cliff_01/namaqualand_cliff_01.gltf",
+    "source": "https://polyhaven.com/a/namaqualand_cliff_01"
+  },
+  "shipwreck-stern": {
+    "status": "ok",
+    "path": "wrecks/shipwreck-stern.glb",
+    "source": "https://tevy.dev/models/shipwreck-stern",
+    "bytes": 2561544
+  },
+  "acropora-prolifera": {
+    "status": "ok",
+    "path": "specimens/acropora-prolifera.glb",
+    "source": "https://3d-api.si.edu/voyager/3d_package:0124ceca-2430-4b1c-b5e0-3f9ba32815fe",
+    "bytes": 5435900
+  },
+  "acropora-cervicornis": {
+    "status": "ok",
+    "path": "specimens/acropora-cervicornis.glb",
+    "source": "https://3d.si.edu/object/3d/acropora-cervicornis%3A8e3e67d1-591a-4488-b437-dee35e796d9e",
+    "bytes": 2661452
+  },
+  "acropora-palifera": {
+    "status": "ok",
+    "path": "specimens/acropora-palifera.glb",
+    "source": "https://3d-api.si.edu/voyager/3d_package:0d426cfe-ae64-493e-9f75-3b1d52017e93",
+    "bytes": 9547232
+  },
+  "acropora-robusta": {
+    "status": "ok",
+    "path": "specimens/acropora-robusta.glb",
+    "source": "https://3d-api.si.edu/voyager/3d_package:1003b2ed-7d72-44c7-9917-9273db332b38",
+    "bytes": 5461332
+  },
+  "caustics": {
+    "status": "ok",
+    "path": "effects/caustics",
+    "source": "https://lpc.opengameart.org/content/caustic-textures",
+    "images": 32
+  }
+}
