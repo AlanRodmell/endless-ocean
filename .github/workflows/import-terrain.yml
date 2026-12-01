@@ -2,7 +2,7 @@ name: Import CC0 terrain assets
 on:
   push:
     branches: [deep-exploration]
-    paths: ['scripts/import_terrain.py', 'assets/terrain/catalogue.json', '.github/workflows/import-terrain.yml']
+    paths: ['scripts/import_terrain.py', 'assets/terrain/catalogue.json', 'assets/vegetation/catalogue.json', '.github/workflows/import-terrain.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -21,7 +21,7 @@ jobs:
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets/terrain
+          git add assets/terrain assets/vegetation
           if ! git diff --cached --quiet; then
             git commit -m "Import CC0 terrain texture maps"
             git pull --rebase origin deep-exploration
