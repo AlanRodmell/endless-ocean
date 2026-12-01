@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {createOceanSystem} from './ocean.js';
 import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js';
-const VERSION='0.2.1';
+const VERSION='0.2.2';
 const $=id=>document.getElementById(id),canvas=$('c');
 $('version').textContent=' / v'+VERSION;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,stencil:true});
@@ -36,7 +36,13 @@ const pos=new THREE.Vector3(valid(saved.x)?saved.x:0,valid(saved.y)?saved.y:2,va
 const found=new Set(Array.isArray(saved.found)?saved.found.filter(x=>typeof x==='string'):[]);
 let yaw=valid(saved.yaw)?saved.yaw:0,pitch=-.12,lights=true,returning=false;
 const terrain=new Map(),features=new Map(),size=256;
-const rockMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
+// Seamless procedural sediment microrelief, shared across terrain chunks.
+const sedimentCanvas=document.createElement('canvas');sedimentCanvas.width=sedimentCanvas.height=256;
+const sedimentCtx=sedimentCanvas.getContext('2d'),sedimentPixels=sedimentCtx.createImageData(256,256);
+for(let y=0;y<256;y++)for(let x=0;x<256;x++){const a=x/256*Math.PI*2,b=y/256*Math.PI*2;const ripple=Math.sin(a*9+Math.sin(b*2)*1.4+Math.cos(a*2-b*3)*.7);const grain=hash(x,y,91)-.5;const v=Math.round(128+23*ripple+22*grain+12*Math.sin(a*3+b*4));const i=(y*256+x)*4;sedimentPixels.data.set([v,v,v,255],i);}
+sedimentCtx.putImageData(sedimentPixels,0,0);
+const sedimentTexture=new THREE.CanvasTexture(sedimentCanvas);sedimentTexture.wrapS=sedimentTexture.wrapT=THREE.RepeatWrapping;sedimentTexture.repeat.set(32,32);sedimentTexture.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+const rockMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,bumpMap:sedimentTexture,bumpScale:.22});
 
 // Approximate moving caustic illumination on the seabed, fading with depth.
 const causticTime={value:0};
@@ -62,7 +68,7 @@ function populateHabitat(key,i,j){
 }
 
 function stream(){const cx=Math.floor(pos.x/size),cz=Math.floor(pos.z/size);for(let i=cx-2;i<=cx+2;i++)for(let j=cz-2;j<=cz+2;j++){const key=i+':'+j;if(terrain.has(key))continue;
-const geo=new THREE.PlaneGeometry(size,size,32,32).rotateX(-Math.PI/2),p=geo.attributes.position,colors=[];for(let k=0;k<p.count;k++){const x=p.getX(k)+(i+.5)*size,z=p.getZ(k)+(j+.5)*size,y=floorHeight(x,z,seed);p.setY(k,y);const slope=Math.hypot(floorHeight(x+4,z,seed)-floorHeight(x-4,z,seed),floorHeight(x,z+4,seed)-floorHeight(x,z-4,seed))/8;const grain=hash(Math.floor(x/8),Math.floor(z/8),seed);const c=new THREE.Color().setHSL(.10+.07*Math.min(1,slope),.12+.10*grain,.20+.12*grain-.07*Math.min(1,slope));colors.push(c.r,c.g,c.b);}geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));geo.computeVertexNormals();const mesh=new THREE.Mesh(geo,rockMat);mesh.position.set((i+.5)*size,0,(j+.5)*size);scene.add(mesh);terrain.set(key,mesh);populateHabitat(key,i,j);
+const geo=new THREE.PlaneGeometry(size,size,64,64).rotateX(-Math.PI/2),p=geo.attributes.position,colors=[];for(let k=0;k<p.count;k++){const x=p.getX(k)+(i+.5)*size,z=p.getZ(k)+(j+.5)*size,y=floorHeight(x,z,seed);p.setY(k,y);const slope=Math.hypot(floorHeight(x+4,z,seed)-floorHeight(x-4,z,seed),floorHeight(x,z+4,seed)-floorHeight(x,z-4,seed))/8;const grain=hash(Math.floor(x/8),Math.floor(z/8),seed);const c=new THREE.Color().setHSL(.10+.07*Math.min(1,slope),.12+.10*grain,.20+.12*grain-.07*Math.min(1,slope));colors.push(c.r,c.g,c.b);}geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));geo.computeVertexNormals();const normals=geo.attributes.normal;for(let k=0;k<p.count;k++){const x=p.getX(k)+(i+.5)*size,z=p.getZ(k)+(j+.5)*size;const dx=(floorHeight(x+2,z,seed)-floorHeight(x-2,z,seed))/4,dz=(floorHeight(x,z+2,seed)-floorHeight(x,z-2,seed))/4,n=Math.hypot(dx,1,dz);normals.setXYZ(k,-dx/n,1/n,-dz/n);}normals.needsUpdate=true;const mesh=new THREE.Mesh(geo,rockMat);mesh.position.set((i+.5)*size,0,(j+.5)*size);scene.add(mesh);terrain.set(key,mesh);populateHabitat(key,i,j);
 const f=discovery(i,j,seed);if(f){const m=new THREE.Mesh(featureGeo,featureMat);m.position.set(f.x,f.y,f.z);scene.add(m);features.set(key,{...f,mesh:m});}}
 for(const [key,m] of terrain){const [i,j]=key.split(':').map(Number);if(Math.abs(i-cx)>2||Math.abs(j-cz)>2){scene.remove(m);m.geometry.dispose();terrain.delete(key);const hg=habitatMeshes.get(key);if(hg){scene.remove(hg);for(const m of hg.children)m.dispose();habitatMeshes.delete(key);}const f=features.get(key);if(f){scene.remove(f.mesh);features.delete(key);}}}}
 const keys=new Set(),aliases={arrowup:'w',arrowdown:'s',arrowleft:'a',arrowright:'d'};
