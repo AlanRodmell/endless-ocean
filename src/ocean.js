@@ -228,7 +228,6 @@ uniform vec4 uBoat, uBoatHull;
 
 varying vec3 vN;
 varying vec3 vWorld;
-varying vec2 vFoamMaterial;
 varying float vH, vJ, vTrailJ;
 
 float hullHalfBeam(float t) {
@@ -287,7 +286,6 @@ void main() {
 
   vN = normalize(cross(tz,tx));
   vWorld = wp;
-  vFoamMaterial=p.xz;
   vH = o.y;
   vJ = J;
   vTrailJ = trailJ;
@@ -313,7 +311,6 @@ uniform vec3 uLampPos, uLampCol;
 
 varying vec3 vN;
 varying vec3 vWorld;
-varying vec2 vFoamMaterial;
 varying float vH, vJ, vTrailJ;
 
 float fbm2(vec2 p) {
@@ -352,15 +349,6 @@ vec3 reflectedSky(vec3 r){
   vec3 above=skyColor(normalize(vec3(r.x,max(0.005,r.y),r.z)));
   vec3 below=vec3(0.009,0.034,0.045)*(0.15+0.85*dayFactor());
   return mix(below,above,smoothstep(-0.075,0.035,r.y));
-}
-// Irregular foam strands follow the displaced surface's material coordinates.
-// Coverage controls aeration density rather than the opacity of a solid white decal.
-float foamCoverageMask(float density,float web,float grain,float footprint){
-  float edge=clamp(density,0.0,1.0);
-  float field=mix(web,grain,smoothstep(.35,.85,edge));
-  float threshold=mix(.86,.12,edge);
-  float aa=max(.055,footprint);
-  return smoothstep(threshold-aa,threshold+aa,field)*smoothstep(0.0,.08,edge);
 }
 void main() {
   vec2 bp = vWorld.xz - uBoat.xy;
@@ -513,56 +501,38 @@ void main() {
     col += uLampCol * lSpec * atten;
   }
 
-  // Whitewater is an aeration field, separate from the bubble material.
-  float z=vJ,zTrail=vTrailJ;
-  vec2 materialP=vFoamMaterial+uOrigin;
-  vec2 flowP=materialP-uWind*uTime*.035;
-  vec2 warp=vec2(fbm2(flowP*.39+13.0),fbm2(flowP*.43-9.0))-.5;
-  vec2 fp=flowP+warp*1.5;
-  float fn=fbm2(fp*1.4);
-  float crestFoam=smoothstep(mix(.22,.095,uStormMix),mix(.52,.32,uStormMix),z+(fn-.5)*.07);
+  // Whitecap foam + lingering trailing foam
+  float z = vJ;
+  float zTrail = vTrailJ;
+  float fn = noise(p * 1.3 + vec2(3.0, uTime * 0.08)) * 0.6 + noise(p * 3.1 - uTime * 0.16) * 0.4;
+  float crestFoam = smoothstep(mix(.22,.075,uStormMix),mix(.52,.27,uStormMix),z+(fn-.5)*.08);
   float stormBreak=smoothstep(.12,.38,z)*smoothstep(.10,.48,1.0-macroN.y)*uStormMix;
-  crestFoam=max(crestFoam,stormBreak*.9);
-  float tear=fbm2(vec2(dot(fp,uWind),dot(fp,vec2(-uWind.y,uWind.x)))*vec2(.8,2.7));
-  crestFoam*=mix(.44,1.0,smoothstep(.23,.7,tear));
-  float trailFoam=smoothstep(mix(.26,.09,uStormMix),mix(.56,.32,uStormMix),zTrail+(fn-.5)*.08)*mix(.38,.72,uStormMix);
-  float lace=fbm2(fp*3.0),grain=fbm2(fp*7.1+4.0);
-  float fine=1.0-smoothstep(.18,.65,length(fwidth(fp*7.1)));
-  grain=mix(.5,grain,fine);
-  float cellFade=(1.0-smoothstep(28.0,95.0,dist))*uFoamDetail*step(.5,uOpticsQuality);
-  // Warped cellular films; vary width and omit sections to avoid hexagonal tiling.
-  float web=lace;
-  if(uOpticsQuality>.5&&uFoamDetail>.01&&dist<95.0){
-    vec2 cp=fp*2.65+warp*.8,cell=floor(cp),local=fract(cp);
-    float d1=10.0,d2=10.0;
-    for(int iy=-1;iy<=1;iy++){for(int ix=-1;ix<=1;ix++){
-      vec2 off=vec2(float(ix),float(iy));
-      vec2 site=off+vec2(hash(cell+off),hash(cell+off+17.3));
-      float d=length(site-local);
-      if(d<d1){d2=d1;d1=d;}else{d2=min(d2,d);}
-    }}
-    float edge=1.0-smoothstep(.025,.12+grain*.065,d2-d1);
-    web=mix(lace,clamp(edge*(.35+.65*lace)+lace*.32,0.0,1.0),cellFade);
-  }
-  float parcelFoam=0.0;
-  if(dist<160.0){for(int i=0;i<32;i++){vec4 f=uFoamPatches[i];if(f.w>0.0){
-    vec2 delta=vWorld.xz-f.xy;
-    vec2 q=vec2(dot(delta,uWind)*.72,dot(delta,vec2(-uWind.y,uWind.x))*1.18);
-    float r=length(q+warp*f.z*.4);
-    float a=(1.0-smoothstep(f.z*.12,f.z,r))*f.w;
-    parcelFoam=1.0-(1.0-parcelFoam)*(1.0-a*.65);
-  }}}
-  float density=1.0-(1.0-crestFoam)*(1.0-trailFoam)*(1.0-parcelFoam);
-  float footprint=clamp(length(fwidth(fp))*1.4,.035,.22);
-  float foamCoverage=foamCoverageMask(density,web,grain,footprint);
-  // Preserve distant integrated coverage rather than aliasing tiny holes.
-  foamCoverage=mix(foamCoverage,density,smoothstep(75.0,210.0,dist));
-  foamCoverage*=1.0-smoothstep(220.0,580.0,dist)*.55;
-  float foamLight=(.12+.88*dayFactor())*(.68+.32*max(0.0,dot(macroN,L)));
-  vec3 foamCol=mix(vec3(.32,.43,.47),vec3(.93,.96,.97),clamp(.38+grain*.48+crestFoam*.22,0.0,1.0))*foamLight+vec3(.2,.27,.4)*uFlash;
-  // Thin films retain water reflections; thick aeration is diffuse.
-  float wetFilm=(1.0-smoothstep(.25,.8,density))*.45*uWetness;
-  col=mix(col,mix(foamCol,col,wetFilm),foamCoverage*.97);
+  crestFoam=max(crestFoam,stormBreak*.95);
+  // Break the smooth foam edge into elongated, wind-aligned wet streaks.
+  vec2 foamP=vec2(dot(p,uWind),dot(p,vec2(-uWind.y,uWind.x)));
+  vec2 foamWarp=vec2(noise(p*.45),noise(p*.53+13.0))-.5;
+  float streak=fbm2((foamP+foamWarp*1.4)*vec2(0.85,2.6)-vec2(uTime*0.21,0.0));
+  crestFoam*=mix(1.0,mix(0.42,1.0,smoothstep(0.28,0.68,streak)),uWetness);
+  float crestRidges=smoothstep(0.28,0.5,z)*smoothstep(0.28,0.62,fn);
+  crestFoam=max(crestFoam,crestRidges*0.9);
+  float trailFoam = smoothstep(mix(.26,.09,uStormMix),mix(.56,.32,uStormMix),zTrail+(fn-.5)*.08)*mix(.42,.86,uStormMix);
+  float lace=fbm2(p*2.8-uWind*uTime*0.14);
+  // Cellular foam boundaries: nearest and second-nearest random cell sites.
+  vec2 cellP=p*2.3+foamWarp*.8-uWind*uTime*.10;
+  vec2 cell=floor(cellP),local=fract(cellP);float d1=10.0,d2=10.0;
+  if(uOpticsQuality>.5 && uFoamDetail>.01 && dist<100.0){for(int iy=-1;iy<=1;iy++){for(int ix=-1;ix<=1;ix++){vec2 off=vec2(float(ix),float(iy));vec2 site=off+vec2(hash(cell+off),hash(cell+off+17.3))-.0;float d=length(site-local);if(d<d1){d2=d1;d1=d;}else{d2=min(d2,d);}}}}
+  float cellEdge=1.0-smoothstep(.025,.16,d2-d1);
+  float cellFade=(1.0-smoothstep(35.0,100.0,dist))*uFoamDetail*step(.5,uOpticsQuality);
+  lace=mix(lace,clamp(lace*.55+cellEdge*.65,0.0,1.0),cellFade);
+  float foam = max(crestFoam, trailFoam*mix(0.3,1.0,smoothstep(0.3,0.65,lace))) * (1.0 - smoothstep(220.0, 580.0, dist) * 0.55);
+  if(dist<160.0){for(int i=0;i<32;i++){vec4 fp=uFoamPatches[i];if(fp.w>0.0){float d=length(vWorld.xz-fp.xy);float mask=(1.0-smoothstep(fp.z*0.25,fp.z,d))*fp.w;foam=max(foam,mask*smoothstep(0.32,0.68,lace)*0.65);}}}
+  vec3 foamCol = mix(vec3(0.48,0.62,0.68),vec3(0.94,0.97,0.98),clamp(fn*0.65+crestFoam*0.5,0.0,1.0)) * (0.06 + 0.85 * dy * (0.5 + 0.5 * max(L.y, 0.0)))+vec3(0.2,0.27,0.4)*uFlash;
+  // Thin wet foam keeps a reflective film; dense aerated foam remains diffuse.
+  float foamCoverage=clamp(foam,0.0,1.0);
+  foamCoverage*=mix(1.0,.48+.52*lace,cellFade*(1.0-crestFoam*.65));
+  float wetFilm=foamCoverage*(1.0-foamCoverage)*uWetness;
+  vec3 wetFoam=mix(foamCol,col,wetFilm*1.25);
+  col = mix(col, wetFoam, foamCoverage * 0.9);
 
   // Hull waterline foam & wake
   float bfoam = 0.0;
@@ -586,13 +556,12 @@ void main() {
   }
   // Immediate contact froth and detached foam parcels carried by the water.
   if(dot(bp,bp)<3600.0){
-    float bubbles=grain;
-    for(int i=0;i<16;i++){vec4 f=uHullFroth[i];if(f.w>.01){float r=length(vWorld.xz-f.xy+warp*f.z*.33);float a=(1.0-smoothstep(f.z*.13,f.z,r))*f.w;bfoam=1.0-(1.0-bfoam)*(1.0-clamp(a,0.0,1.0));}}
-    for(int i=0;i<48;i++){vec4 f=uHullFoam[i];if(f.w>.01){vec2 delta=vWorld.xz-f.xy;float r=length(vec2(dot(delta,uWind)*.7,dot(delta,vec2(-uWind.y,uWind.x))*1.15)+warp*f.z*.5);float a=(1.0-smoothstep(f.z*.12,f.z,r))*f.w*.72;bfoam=1.0-(1.0-bfoam)*(1.0-clamp(a,0.0,1.0));}}
+    float bubbles=smoothstep(.25,.72,fbm2(p*4.5+uTime*.12));
+    for(int i=0;i<16;i++){vec4 f=uHullFroth[i];if(f.w>.01){float r=length(vWorld.xz-f.xy);float a=(1.0-smoothstep(f.z*.32,f.z,r))*f.w*(.72+.28*bubbles);bfoam=1.0-(1.0-bfoam)*(1.0-clamp(a,0.0,1.0));}}
+    for(int i=0;i<48;i++){vec4 f=uHullFoam[i];if(f.w>.01){float r=length(vWorld.xz-f.xy);float a=(1.0-smoothstep(f.z*.28,f.z,r))*f.w*(.45+.55*bubbles);bfoam=1.0-(1.0-bfoam)*(1.0-clamp(a,0.0,1.0));}}
   }
-  float contactCoverage=foamCoverageMask(clamp(bfoam,0.0,1.0),web,grain,footprint);
-  vec3 contactWhite=mix(foamCol,vec3(.86,.91,.93)*foamLight,.28*grain);
-  col=mix(col,contactWhite,contactCoverage*.98);
+  vec3 contactWhite=mix(foamCol,vec3(.83,.91,.94)*(.12+.88*dy),.48);
+  col = mix(col, contactWhite, clamp(bfoam, 0.0, 1.0) * .98*mix(1.0,.75+.25*lace,cellFade));
 
   // Horizon fog matching boat & sky
   vec3 rd = -V;
