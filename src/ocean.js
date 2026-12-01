@@ -1,23 +1,20 @@
 import * as THREE from "three";
 import {createSpectralBand} from "./spectral.js";
+import {groupAmplitudes,periodToWavelength} from "./waveSpectrum.js";
 
 // ---- Shared Gerstner wave spectrum ----
 export const WIND_ANGLE = 0.5;
 // Directional, discrete deep-water spectrum: local wind sea and independent swell.
 const WIND_WAVES = 18;
-const WAVELENGTHS = [5,7,9,12,15,19,24,30,38,48,61,76,95,120,150,44,67,105,120,155,190,235,290,360];
-const DIR_OFFSETS = [-1.1,0.85,-0.65,0.45,-0.3,0.15,0,-0.42,0.55,-0.16,0.28,-0.8,0.7,-0.25,0.35,1.15,-1.2,0.95,0.9,0.72,0.55,0.85,1.1,0.6];
+const WAVELENGTHS = [5,7,10,14,19,25,33,43,55,70,90,115,145,180,225,280,350,440,45,70,105,150,205,270,350,450,570];
+const DIR_OFFSETS = [-1.1,0.85,-0.65,0.45,-0.3,0.15,0,-0.42,0.55,-0.16,0.28,-0.8,0.7,-0.25,0.35,-0.18,0.42,-0.5,0.9,0.72,0.55,0.85,1.1,0.6,0.82,0.65,0.95];
 const TWO_PI = Math.PI * 2;
 const GRAVITY = 9.81;
 export const WAVE_COUNT = WAVELENGTHS.length;
 // Discrete energy weights inspired by a peaked deep-water spectrum, normalized
 // so each group has Hs = 4 sqrt(sum(a^2/2)). Not an FFT or full JONSWAP model.
-function groupAmplitudes(start,end,peak,width){
-  const weights=WAVELENGTHS.slice(start,end).map(L=>Math.exp(-0.5*(Math.log(L/peak)/width)**2));
-  const norm=Math.sqrt(8*weights.reduce((s,w)=>s+w,0));
-  return weights.map(w=>Math.sqrt(w)/norm);
-}
-const BASE_AMPLITUDES=[...groupAmplitudes(0,WIND_WAVES,42,0.75),...groupAmplitudes(WIND_WAVES,WAVE_COUNT,210,0.42)];
+const WIND_LENGTHS=WAVELENGTHS.slice(0,WIND_WAVES),SWELL_LENGTHS=WAVELENGTHS.slice(WIND_WAVES);
+const BASE_AMPLITUDES=[...groupAmplitudes(WIND_LENGTHS,42,0.75),...groupAmplitudes(SWELL_LENGTHS,210,0.42)];
 
 function smoothstep(e0, e1, x) {
   const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
@@ -151,11 +148,13 @@ export function createOceanSystem() {
   const bands=[createSpectralBand({n:64,length:240,peak:36,minL:12,maxL:240,heading:0.5,seed:71}),createSpectralBand({n:64,length:960,peak:210,minL:90,heading:1.25,seed:93,gamma:2}),createSpectralBand({n:64,length:64,peak:7,minL:3,maxL:14,heading:0.5,seed:121,gamma:2})];
   const makeTexture=(b,field)=>{const t=new THREE.DataTexture(b[field],b.n,b.n,THREE.RGBAFormat,THREE.FloatType);t.minFilter=t.magFilter=THREE.NearestFilter;t.generateMipmaps=false;t.needsUpdate=true;return t;};
   const spectralTextures=bands.flatMap(b=>['data','motion','derivatives'].map(field=>makeTexture(b,field)));
-  let spectralEnabled=false,spectralTime=0,windPeak=42,swellPeak=210,shortShare=0.06;
-  function setSeaPeriods(windPeriod,swellPeriod,shortEnergy){windPeak=9.81*windPeriod**2/(2*Math.PI);swellPeak=9.81*swellPeriod**2/(2*Math.PI);shortShare=shortEnergy;}
+  let spectralEnabled=false,hybridEnabled=false,spectralTime=0,windPeak=42,swellPeak=210,shortShare=0.06;
+  let lastWindPeak=-1,lastSwellPeak=-1;
+  function setSeaPeriods(windPeriod,swellPeriod,shortEnergy){windPeak=periodToWavelength(windPeriod);swellPeak=periodToWavelength(swellPeriod);shortShare=shortEnergy;}
+  function updateStandardSpectrum(){if(Math.abs(windPeak-lastWindPeak)<0.25&&Math.abs(swellPeak-lastSwellPeak)<0.25)return;lastWindPeak=windPeak;lastSwellPeak=swellPeak;const a=[...groupAmplitudes(WIND_LENGTHS,windPeak,0.58),...groupAmplitudes(SWELL_LENGTHS,swellPeak,0.38)];for(let i=0;i<WAVE_COUNT;i++){waves[i].baseAmp=a[i];uW[i].w=a[i];}}
   const spectralOffset=new THREE.Vector4(),shortOffset=new THREE.Vector2();
   const spectralA=new Float32Array(4),spectralB=new Float32Array(4),motionA=new Float32Array(4),motionB=new Float32Array(4),derivA=new Float32Array(4),derivB=new Float32Array(4),spectralC=new Float32Array(4),motionC=new Float32Array(4),derivC=new Float32Array(4);
-  function setWaveModel(name){spectralEnabled=name==="fft";uniforms.uSpectral.value=spectralEnabled?1:0;}
+  function setWaveModel(name){spectralEnabled=name==="fft";hybridEnabled=name==="hybrid";uniforms.uSpectral.value=spectralEnabled?1:0;uniforms.uHybrid.value=hybridEnabled?1:0;}
 
 
   // Surface ripples for bobber / fish / floating salvage: vec4(worldX, worldZ, radius/strength, age01)
@@ -173,7 +172,7 @@ export function createOceanSystem() {
     uChop: { value: 0.75 },
     uBig: { value: 0.55 },
     uW: { value: uW },
-    uSpectral:{value:0},uSpecA:{value:spectralTextures[0]},uSpecB:{value:spectralTextures[3]},uMotionA:{value:spectralTextures[1]},uMotionB:{value:spectralTextures[4]},uDerivA:{value:spectralTextures[2]},uDerivB:{value:spectralTextures[5]},uSpecChop:{value:0},uSpecOffset:{value:spectralOffset},uSpecC:{value:spectralTextures[6]},uMotionC:{value:spectralTextures[7]},uDerivC:{value:spectralTextures[8]},uShortOffset:{value:shortOffset},
+    uSpectral:{value:0},uHybrid:{value:0},uSpecA:{value:spectralTextures[0]},uSpecB:{value:spectralTextures[3]},uMotionA:{value:spectralTextures[1]},uMotionB:{value:spectralTextures[4]},uDerivA:{value:spectralTextures[2]},uDerivB:{value:spectralTextures[5]},uSpecChop:{value:0},uSpecOffset:{value:spectralOffset},uSpecC:{value:spectralTextures[6]},uMotionC:{value:spectralTextures[7]},uDerivC:{value:spectralTextures[8]},uShortOffset:{value:shortOffset},
     uPhase: { value: uPhase },
     uOff: { value: new THREE.Vector2() }, // Snapped grid origin in local world space
     uOrigin: { value: new THREE.Vector2() }, // Floating-origin world accumulator for texture/noise continuity
@@ -210,7 +209,7 @@ uniform float uAmp, uChop, uBig;
 uniform vec4 uW[${WAVE_COUNT}];
 uniform float uPhase[${WAVE_COUNT}];
 uniform vec2 uRot, uOff, uFocus;
-uniform float uSpectral;
+uniform float uSpectral,uHybrid;
 uniform sampler2D uSpecA,uSpecB,uMotionA,uMotionB,uDerivA,uDerivB,uSpecC,uMotionC,uDerivC;
 uniform vec2 uShortOffset;
 uniform float uSpecChop;
@@ -268,6 +267,7 @@ void main() {
     tx=vec3(1.0+d.x,f.z,d.z);tz=vec3(d.y,f.w,1.0+d.w);
     J=max(0.0,1.0-((1.0+d.x)*(1.0+d.w)-d.y*d.z));trailJ=J*0.8;
   }
+  if(uHybrid>0.5){vec4 micro=spectralSample(uSpecC,p.xz+uShortOffset,64.0);tx.y+=micro.z;tz.y+=micro.w;}
   vec3 wp = p + o;
 
   // Hull displacement pocket: smoothly depress ocean vertices inside the hull planform
@@ -571,6 +571,7 @@ void main() {
     const amp = uniforms.uAmp.value;
     const big = uniforms.uBig.value;
 
+    updateStandardSpectrum();
     // Keep uTime bounded for noise shaders while wrapping wave phases cleanly
     uniforms.uTime.value = (uniforms.uTime.value + dtWave) % 36000;
     uniforms.uFocus.value.set(focusX, focusZ);
@@ -593,6 +594,7 @@ void main() {
 
     spectralTime+=dtWave;
     if(spectralEnabled){bands[0].setPeak(windPeak);bands[1].setPeak(swellPeak);bands[0].update(spectralTime,amp*Math.sqrt(1-shortShare));bands[1].update(spectralTime,big);bands[2].update(spectralTime,amp*Math.sqrt(shortShare));uniforms.uSpecChop.value=Math.min(uniforms.uChop.value*1.8,0.72/Math.max(0.001,Math.SQRT2*(bands[0].maxGradient+bands[1].maxGradient+bands[2].maxGradient)));for(const t of spectralTextures)t.needsUpdate=true;}
+    if(hybridEnabled){bands[2].update(spectralTime,Math.min(0.5,amp*0.13));spectralTextures[6].needsUpdate=true;}
     // Near-field foam parcels persist after formation and follow local flow.
     if(quality!=="low"){
       for(const fp of uniforms.uFoamPatches.value){if(fp.w<=0)continue;const f=sampleWaveField(fp.x,fp.y,foamSample,1);fp.x+=(f.vx*0.45+uniforms.uWind.value.x*0.15)*dtWave;fp.y+=(f.vz*0.45+uniforms.uWind.value.y*0.15)*dtWave;fp.z+=dtWave*0.28;fp.w=Math.max(0,fp.w-dtWave*0.14);}
@@ -720,6 +722,7 @@ void main() {
   }
 
   function limitChop(requested,windHs,swellHs){
+    updateStandardSpectrum();
     let steep=0;for(const w of waves)steep+=w.k*w.baseAmp*(w.isBig?swellHs:windHs);
     return Math.min(requested,0.78/Math.max(steep,0.001));
   }
