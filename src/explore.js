@@ -67,14 +67,26 @@ function atmosphere(dt,t,under,depth){
  if(fish.visible){const cx=Math.floor(pos.x/100),cz=Math.floor(pos.z/100);for(let i=0;i<72;i++){const group=Math.floor(i/12),a=t*.22+group*1.7+i*.13,x=(cx+.5)*100+Math.cos(a)*22+Math.sin(i*7)*4,z=(cz+.5)*100+Math.sin(a)*22+Math.cos(i*9)*4,y=Math.max(floorHeight(x,z,seed)+3,-25-group*65+Math.sin(a+i)*3);dummy.position.set(x,y,z);dummy.rotation.set(0,-a,0);dummy.scale.set(.18,.12,.48);dummy.updateMatrix();fish.setMatrixAt(i,dummy.matrix);}fish.instanceMatrix.needsUpdate=true;}
 }
 
+
+// Gentle spatially varying currents and a surface research platform.
+const vessel=new THREE.Group(),deckMat=new THREE.MeshStandardMaterial({color:0xb4b8b5}),hullMat=new THREE.MeshStandardMaterial({color:0x263f50});
+function block(w,h,d,x,y,z,m){const mesh=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);mesh.position.set(x,y,z);vessel.add(mesh);}
+block(7,2,16,0,0,0,hullMat);block(7,.25,16,0,1.1,0,deckMat);block(5,2.5,5,0,2.5,-3,deckMat);block(4.8,.65,.15,0,3,-5.55,new THREE.MeshStandardMaterial({color:0x17445a}));block(2,.2,3,4,0.4,4,deckMat);scene.add(vessel);
+const current=new THREE.Vector3();
+const wrist=new THREE.Group();rig.add(wrist);wrist.position.set(-.39,-.32,-.82);wrist.rotation.x=-.25;
+const wristCanvas=document.createElement('canvas');wristCanvas.width=256;wristCanvas.height=128;const wc=wristCanvas.getContext('2d'),wt=new THREE.CanvasTexture(wristCanvas);
+const display=new THREE.Mesh(new THREE.PlaneGeometry(.17,.085),new THREE.MeshBasicMaterial({map:wt}));wrist.add(display);
+let instrumentTime=0;
+function instruments(dt,depth){instrumentTime+=dt;if(instrumentTime<.2)return;instrumentTime=0;wc.fillStyle='#09252c';wc.fillRect(0,0,256,128);wc.fillStyle='#8fffe0';wc.font='bold 44px monospace';wc.fillText(Math.round(depth)+' m',12,53);wc.font='24px monospace';wc.fillText(Math.round((yaw*180/Math.PI%360+360)%360)+'°  '+zone(depth),12,94);wt.needsUpdate=true;}
+
 function resize(){renderer.setSize(innerWidth,innerHeight,false);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();}addEventListener('resize',resize);resize();
 let last=performance.now(),clock=0;const forward=new THREE.Vector3(),right=new THREE.Vector3(),velocity=new THREE.Vector3(),desired=new THREE.Vector3(),look=new THREE.Vector3(),waterColor=new THREE.Color();
 function frame(now){requestAnimationFrame(frame);const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;clock+=dt;
-forward.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));right.set(Math.cos(yaw),0,Math.sin(yaw));desired.set(0,0,0).addScaledVector(forward,(+keys.has('w')-+keys.has('s'))*6).addScaledVector(right,(+keys.has('d')-+keys.has('a'))*4);desired.y+=returning?12:(+keys.has('q')-+keys.has('e'))*5;velocity.lerp(desired,1-Math.exp(-dt*1.8));pos.addScaledVector(velocity,dt);
+forward.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));right.set(Math.cos(yaw),0,Math.sin(yaw));desired.set(0,0,0).addScaledVector(forward,(+keys.has('w')-+keys.has('s'))*6).addScaledVector(right,(+keys.has('d')-+keys.has('a'))*4);desired.y+=returning?12:(+keys.has('q')-+keys.has('e'))*5;velocity.lerp(desired,1-Math.exp(-dt*1.8));pos.addScaledVector(velocity,dt);if(pos.y<-.5){current.set(Math.sin(pos.z*.006+clock*.025)*.35,0,Math.cos(pos.x*.005-clock*.02)*.3);pos.addScaledVector(current,dt);}
 ocean.updateWaves(dt,pos.x,pos.z);const surface=ocean.getWaveHeight(pos.x,pos.z);const bottom=floorHeight(pos.x,pos.z,seed);pos.y=Math.max(bottom+1.5,Math.min(surface+.45,pos.y));if(returning&&pos.y>=surface+.35){returning=false;velocity.y=0;$('status').textContent='Surface reached';}
-stream();camera.position.copy(pos);camera.position.y+=Math.sin(clock*1.5)*.025;look.copy(camera.position).add(forward);camera.lookAt(look);rig.position.y=Math.sin(clock*2.4)*.018;rig.rotation.z=Math.sin(clock*1.2)*.018;dust.position.set(Math.floor(pos.x/12)*12,Math.floor(pos.y/12)*12,Math.floor(pos.z/12)*12);
+vessel.position.set(12,ocean.getWaveHeight(12,0),0);stream();camera.position.copy(pos);camera.position.y+=Math.sin(clock*1.5)*.025;look.copy(camera.position).add(forward);camera.lookAt(look);rig.position.y=Math.sin(clock*2.4)*.018;rig.rotation.z=Math.sin(clock*1.2)*.018;dust.position.set(Math.floor(pos.x/12)*12,Math.floor(pos.y/12)*12,Math.floor(pos.z/12)*12);
 const depth=Math.max(0,surface-pos.y),cameraDepth=Math.max(0,ocean.getWaveHeight(camera.position.x,camera.position.z)-camera.position.y),under=cameraDepth>.1;
 ocean.dome.visible=!under;scene.fog=under?fog:null;waterColor.setRGB(.012*Math.exp(-cameraDepth/180),.16*Math.exp(-cameraDepth/210)+.003,.24*Math.exp(-cameraDepth/260)+.008);scene.background=under?waterColor:null;fog.color.copy(waterColor);fog.density=.012+Math.min(.028,cameraDepth/18000);ambient.intensity=under?1.3*Math.exp(-cameraDepth/100)+.035:1.4;sun.intensity=under?2*Math.exp(-cameraDepth/65):2;rig.visible=under;dust.visible=under;lamp.visible=under&&lights;lamp.position.copy(pos).addScaledVector(right,.35).addScaledVector(forward,.35);lamp.target.position.copy(pos).addScaledVector(forward,30);
-atmosphere(dt,clock,under,depth);
+atmosphere(dt,clock,under,depth);instruments(dt,depth);
 $('readout').textContent=Math.round(depth)+' m · '+zone(depth)+' · clearance '+Math.round(pos.y-bottom)+' m · heading '+Math.round((yaw*180/Math.PI%360+360)%360)+'° · '+found.size+' discoveries';renderer.render(scene,camera);}
 requestAnimationFrame(frame);
