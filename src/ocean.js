@@ -505,9 +505,7 @@ void main() {
   float z = vJ;
   float zTrail = vTrailJ;
   float fn = noise(p * 1.3 + vec2(3.0, uTime * 0.08)) * 0.6 + noise(p * 3.1 - uTime * 0.16) * 0.4;
-  float crestFoam = smoothstep(mix(.22,.075,uStormMix),mix(.52,.27,uStormMix),z+(fn-.5)*.08);
-  float stormBreak=smoothstep(.12,.38,z)*smoothstep(.10,.48,1.0-macroN.y)*uStormMix;
-  crestFoam=max(crestFoam,stormBreak*.95);
+  float crestFoam = smoothstep(0.22, 0.52, z + (fn - 0.5) * 0.08);
   // Break the smooth foam edge into elongated, wind-aligned wet streaks.
   vec2 foamP=vec2(dot(p,uWind),dot(p,vec2(-uWind.y,uWind.x)));
   vec2 foamWarp=vec2(noise(p*.45),noise(p*.53+13.0))-.5;
@@ -515,7 +513,7 @@ void main() {
   crestFoam*=mix(1.0,mix(0.42,1.0,smoothstep(0.28,0.68,streak)),uWetness);
   float crestRidges=smoothstep(0.28,0.5,z)*smoothstep(0.28,0.62,fn);
   crestFoam=max(crestFoam,crestRidges*0.9);
-  float trailFoam = smoothstep(mix(.26,.09,uStormMix),mix(.56,.32,uStormMix),zTrail+(fn-.5)*.08)*mix(.42,.86,uStormMix);
+  float trailFoam = smoothstep(0.26, 0.56, zTrail + (fn - 0.5) * 0.08) * 0.42;
   float lace=fbm2(p*2.8-uWind*uTime*0.14);
   // Cellular foam boundaries: nearest and second-nearest random cell sites.
   vec2 cellP=p*2.3+foamWarp*.8-uWind*uTime*.10;
@@ -711,7 +709,7 @@ void main() {
     if(quality!=="low"){
       for(const fp of uniforms.uFoamPatches.value){if(fp.w<=0)continue;const f=sampleWaveField(fp.x,fp.y,foamSample,1);fp.x+=(f.vx*0.45+uniforms.uWind.value.x*0.15)*dtWave;fp.y+=(f.vz*0.45+uniforms.uWind.value.y*0.15)*dtWave;fp.z+=dtWave*0.28;fp.w=Math.max(0,fp.w-dtWave*0.14);}
       foamClock+=dtWave;
-      if(foamClock>=0.12){foamClock=0;for(let i=0;i<8;i++){const angle=foamRandom()*TWO_PI,r=8+foamRandom()*65,x=focusX+Math.cos(angle)*r,z=focusZ+Math.sin(angle)*r;const f=sampleWaveField(x,z,foamSample,2);if(f.compression>(.24-.14*stormMix)){uniforms.uFoamPatches.value[foamCursor].set(x,z,1+foamRandom()*2+stormMix*2,Math.min(1,f.compression*(1.8+stormMix*2.2)));foamCursor=(foamCursor+1)%32;}}}
+      if(foamClock>=0.12){foamClock=0;for(let i=0;i<8;i++){const angle=foamRandom()*TWO_PI,r=8+foamRandom()*65,x=focusX+Math.cos(angle)*r,z=focusZ+Math.sin(angle)*r;const f=sampleWaveField(x,z,foamSample,2);if(f.compression>0.24){uniforms.uFoamPatches.value[foamCursor].set(x,z,1+foamRandom()*2,Math.min(1,f.compression*1.8));foamCursor=(foamCursor+1)%32;}}}
     }
     // Advance active ripples
     for (let i = 0; i < RIPPLE_COUNT; i++) {
