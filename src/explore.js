@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {createOceanSystem} from './ocean.js';
-import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js';
-const VERSION='0.2.3';
+import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js?v=0.2.4';
+const VERSION='0.2.4';
 const $=id=>document.getElementById(id),canvas=$('c');
 $('version').textContent=' / v'+VERSION;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,stencil:true});
@@ -32,7 +32,7 @@ const dust=new THREE.Points(dustGeo,new THREE.PointsMaterial({color:0xa3c6c9,siz
 let saved={};try{saved=JSON.parse(localStorage.getItem('endless-deep-v1')||'{}')||{};}catch{}
 const seed=Number.isInteger(saved.seed)?saved.seed:42;
 const valid=n=>typeof n==='number'&&Number.isFinite(n)&&Math.abs(n)<1e6;
-const pos=new THREE.Vector3(valid(saved.x)?saved.x:0,valid(saved.y)?saved.y:2,valid(saved.z)?saved.z:0);
+const pos=new THREE.Vector3(valid(saved.x)?saved.x:0,valid(saved.y)?saved.y:-4,valid(saved.z)?saved.z:0);
 const found=new Set(Array.isArray(saved.found)?saved.found.filter(x=>typeof x==='string'):[]);
 let yaw=valid(saved.yaw)?saved.yaw:0,pitch=-.12,lights=true,returning=false;
 const terrain=new Map(),features=new Map(),size=256;
@@ -77,6 +77,7 @@ addEventListener('keyup',e=>keys.delete(aliases[e.key.toLowerCase()]||e.key.toLo
 for(const b of document.querySelectorAll('[data-key]')){const k=b.dataset.key;b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);keys.add(k);returning=false;};for(const ev of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(ev,()=>keys.delete(k));b.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter')keys.add(k);});b.addEventListener('keyup',()=>keys.delete(k));b.addEventListener('blur',()=>keys.delete(k));}
 let pointer=null;canvas.onpointerdown=e=>{if(pointer)return;pointer={id:e.pointerId,x:e.clientX,y:e.clientY};canvas.setPointerCapture(e.pointerId);};canvas.onpointermove=e=>{if(pointer?.id!==e.pointerId)return;yaw+=(e.clientX-pointer.x)*.005;pitch=THREE.MathUtils.clamp(pitch-(e.clientY-pointer.y)*.005,-1.45,1.45);pointer.x=e.clientX;pointer.y=e.clientY;};for(const ev of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(ev,e=>{if(pointer?.id===e.pointerId)pointer=null;});
 $('lamp').onclick=()=>{lights=!lights;$('lamp').textContent='Lights: '+(lights?'on':'off');};
+const reefButton=document.createElement('button');reefButton.textContent='Return to reef';$('actions').prepend(reefButton);reefButton.onclick=()=>{pos.set(0,-4,0);velocity.set(0,0,0);yaw=0;pitch=-.32;returning=false;$('status').textContent='Starter reef';};
 $('home').onclick=()=>{returning=true;$('status').textContent='Ascending to surface';};
 $('save').onclick=()=>{try{localStorage.setItem('endless-deep-v1',JSON.stringify({seed,x:pos.x,y:pos.y,z:pos.z,yaw,found:[...found]}));$('status').textContent='Expedition saved';}catch{$('status').textContent='Save unavailable';}};
 $('scan').onclick=()=>{let best=null,range=Infinity;for(const f of features.values()){const d=Math.hypot(f.x-pos.x,f.y-pos.y,f.z-pos.z);if(d<range){range=d;best=f;}}if(!best||range>650){$('status').textContent='No returns within 650 m';return;}const bearing=(Math.atan2(best.x-pos.x,-(best.z-pos.z))*180/Math.PI+360)%360;if(range<25){found.add(best.id);$('status').textContent='Discovered: '+best.type;}else $('status').textContent='Return: '+Math.round(range)+' m · bearing '+Math.round(bearing)+'° · depth '+Math.round(-best.y)+' m';};
