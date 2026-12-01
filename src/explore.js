@@ -1,8 +1,9 @@
+import {GLTFLoader} from 'https://unpkg.com/three@0.170.0/examples/jsm/loaders/GLTFLoader.js';
 import {starfishGeometry,urchinGeometry,archGeometry,kelpBladeGeometry} from './marineAssets.js?v=0.2.12';
 import * as THREE from 'three';
 import {createOceanSystem} from './ocean.js';
 import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js?v=0.2.18';
-const VERSION='0.2.18';
+const VERSION='0.2.19';
 const $=id=>document.getElementById(id),canvas=$('c');
 $('version').textContent=' / v'+VERSION;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,stencil:true});
@@ -72,10 +73,17 @@ const rockMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,bump
 
 // Approximate moving caustic illumination on the seabed, fading with depth.
 const causticTime={value:0};
+const textureLoader=new THREE.TextureLoader();
+const terrainPhoto={sand:{value:sedimentTexture},gravel:{value:sedimentTexture},stone:{value:sedimentTexture},ready:{value:0}};
+const terrainRoot=new URL('../assets/terrain/ambientcg/',import.meta.url);
+function loadTerrainMap(id,key,color=false){return textureLoader.loadAsync(new URL(id+'/'+key+'.jpg',terrainRoot).href).then(t=>{t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());if(color)t.colorSpace=THREE.SRGBColorSpace;return t;});}
+Promise.all([loadTerrainMap('Ground061','diff',true),loadTerrainMap('Ground009','diff',true),loadTerrainMap('Ground014','diff',true)]).then(([a,b,c])=>{terrainPhoto.sand.value=a;terrainPhoto.gravel.value=b;terrainPhoto.stone.value=c;terrainPhoto.ready.value=1;}).catch(e=>console.warn('Photographic terrain fallback',e));
+loadTerrainMap('Ground061','nor_gl').then(t=>{t.repeat.set(100,100);rockMat.normalMap=t;rockMat.normalScale.set(.65,.65);rockMat.bumpMap=null;rockMat.needsUpdate=true;}).catch(()=>{});
+loadTerrainMap('Ground061','rough').then(t=>{t.repeat.set(100,100);rockMat.roughnessMap=t;rockMat.needsUpdate=true;}).catch(()=>{});
 rockMat.onBeforeCompile=shader=>{
- shader.uniforms.deepTime=causticTime;
+ shader.uniforms.deepTime=causticTime;shader.uniforms.photoSand=terrainPhoto.sand;shader.uniforms.photoGravel=terrainPhoto.gravel;shader.uniforms.photoStone=terrainPhoto.stone;shader.uniforms.photoReady=terrainPhoto.ready;
  shader.vertexShader='varying vec3 deepPosition;\n'+shader.vertexShader.replace('#include <worldpos_vertex>','#include <worldpos_vertex>\n deepPosition=(modelMatrix*vec4(transformed,1.0)).xyz;');
- shader.fragmentShader='uniform float deepTime; varying vec3 deepPosition;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+ shader.fragmentShader='uniform float deepTime; uniform sampler2D photoSand; uniform sampler2D photoGravel; uniform sampler2D photoStone; uniform float photoReady; varying vec3 deepPosition;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
  float strata=sin(deepPosition.y*3.8+deepPosition.x*.21+deepPosition.z*.12+sin(deepPosition.x*.17)*.8); strata=.55*strata+.45*pow(abs(strata),8.);
  vec2 sp=deepPosition.xz;
  float mottling=sin(sp.x*.8+sin(sp.y*.7)*2.)*sin(sp.y*.93+deepPosition.y*.4);
@@ -90,6 +98,13 @@ rockMat.onBeforeCompile=shader=>{
  float organic=smoothstep(.62,.88,.5+.5*sin(sp.x*1.3+sin(sp.y*.8)*2.)*cos(sp.y*1.7));
  stone=mix(stone,vec3(.10,.14,.065)*(1.+.2*mottling),organic*.55);
  diffuseColor.rgb=mix(diffuseColor.rgb,mix(sand,stone,smoothstep(.12,.55,slope)),.72);
+ if(photoReady>.5){
+ vec3 ps=texture2D(photoSand,sp*.65).rgb;
+ vec3 pg=texture2D(photoGravel,sp*.42).rgb;
+ vec3 pr=texture2D(photoStone,sp*.32).rgb;
+ vec3 photographed=mix(mix(ps,pg,sedimentMix*.75),pr,smoothstep(.12,.55,slope));
+ diffuseColor.rgb=mix(diffuseColor.rgb,photographed*(.84+.16*mottling),.87);
+ }
  `).replace('#include <opaque_fragment>',`float a=sin(deepPosition.x*.38+sin(deepPosition.z*.31+deepTime*.7)*2.0+deepTime*.4);float b=sin(deepPosition.z*.45+sin(deepPosition.x*.29-deepTime*.5)*2.0);float c2=sin(deepPosition.x*.72-deepPosition.z*.41+deepTime*.31+sin(deepPosition.z*.55));float caustic=(pow(max(0.0,1.0-abs(a+b)),12.0)*.65+pow(max(0.0,1.0-abs(b+c2)),15.0)*.35)*exp(min(0.0,deepPosition.y)/32.0);outgoingLight+=vec3(.15,.36,.38)*caustic;\n#include <opaque_fragment>`);
 };
 
@@ -200,9 +215,19 @@ function populateReef(group,i,j){
  for(let n=0;n<count;n++){const a=hash(k*41+n,i,seed+93)*6.283,r=6*Math.sqrt(hash(k*41+n,j,seed+94)),x=cx+Math.cos(a)*r,z=cz+Math.sin(a)*r,y=floorHeight(x,z,seed);if(y< -65)continue;buckets[type].push({x,y,z,s:.5+hash(k*41+n,i+j,seed+95)*1.3,a});}}
  buckets.forEach((items,type)=>{if(!items.length)return;const [g,m]=reefAssets[type],mesh=new THREE.InstancedMesh(g,m,items.length);items.forEach((o,k)=>{obj.position.set(o.x,o.y+(type===1?.12*o.s:type===2?.08*o.s:0),o.z);obj.scale.set(o.s,o.s*(type===1?.65:1),o.s);obj.rotation.set(0,o.a,0);obj.updateMatrix();mesh.setMatrixAt(k,obj.matrix);color.setScalar(.65+.35*hash(k,i+j,seed+96));mesh.setColorAt(k,color);});group.add(mesh);});
 }
+const importedPlants=[];
+const gltfLoader=new GLTFLoader();
+const vegetationRoot=new URL('../assets/vegetation/',import.meta.url);
+function refreshHabitats(){for(const [key,g] of habitatMeshes){scene.remove(g);for(const m of g.children)if(m.isInstancedMesh)m.dispose();const [i,j]=key.split(':').map(Number);populateHabitat(key,i,j);}}
+function loadPlant(file){return gltfLoader.loadAsync(new URL(file,vegetationRoot).href).then(({scene:root})=>{
+ root.updateMatrixWorld(true);const box=new THREE.Box3().setFromObject(root),center=box.getCenter(new THREE.Vector3()),height=box.max.y-box.min.y;if(!Number.isFinite(height)||height<.001)throw Error('Empty plant '+file);
+ const parts=[];root.traverse(m=>{if(!m.isMesh||m.isSkinnedMesh)return;const geo=m.geometry.clone();geo.applyMatrix4(m.matrixWorld);geo.translate(-center.x,-box.min.y,-center.z);geo.scale(1/height,1/height,1/height);const mat=Array.isArray(m.material)?m.material.map(x=>x.clone()):m.material.clone();parts.push({geo,mat});});if(!parts.length)throw Error('No plant meshes '+file);return parts;
+ });}
+Promise.allSettled(['giant-kelp-lod1.glb','kelp-frond-cluster.glb','kelp-clump.glb'].map(loadPlant)).then(results=>{for(const x of results)if(x.status==='fulfilled')importedPlants.push(x.value);if(importedPlants.length)refreshHabitats();});
+function addImportedPlants(group,items){const obj=new THREE.Object3D();for(let k=0;k<importedPlants.length;k++){const plants=items.filter((_,n)=>n%importedPlants.length===k);if(!plants.length)continue;for(const {geo,mat} of importedPlants[k]){const mesh=new THREE.InstancedMesh(geo,mat,plants.length);plants.forEach((o,n)=>{obj.position.set(o.x,o.y-.08,o.z);obj.scale.setScalar(o.scale*(k===0?5:2.5));obj.rotation.set(0,n*2.399,0);obj.updateMatrix();mesh.setMatrixAt(n,obj.matrix);});group.add(mesh);}}}
 function populateHabitat(key,i,j){
  const objects=habitatObjects(i,j,seed),group=new THREE.Group();
- for(const type of Object.keys(habitatAssets)){const items=objects.filter(o=>o.type===type);if(!items.length)continue;const [geo,mat]=habitatAssets[type],mesh=new THREE.InstancedMesh(geo,mat,items.length),obj=new THREE.Object3D();
+ for(const type of Object.keys(habitatAssets)){const items=objects.filter(o=>o.type===type);if(!items.length)continue;if(type==='kelp'&&importedPlants.length){addImportedPlants(group,items);continue;}const [geo,mat]=habitatAssets[type],mesh=new THREE.InstancedMesh(geo,mat,items.length),obj=new THREE.Object3D();
  items.forEach((o,k)=>{obj.position.set(o.x,o.y+(type==='kelp'||type==='vent'?2.5*o.scale:.5),o.z);obj.scale.setScalar(o.scale);obj.rotation.set(0,k*2.4,type==='kelp'?.12:0);obj.updateMatrix();mesh.setMatrixAt(k,obj.matrix);});group.add(mesh);}
  addGravel(group,i,j);populateReef(group,i,j);addArches(group,i,j);addOutcrops(group,i,j);scene.add(group);habitatMeshes.set(key,group);
 }
