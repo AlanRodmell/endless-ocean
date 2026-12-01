@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {createOceanSystem} from './ocean.js';
 import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js?v=0.2.9';
-const VERSION='0.2.9';
+const VERSION='0.2.10';
 const $=id=>document.getElementById(id),canvas=$('c');
 $('version').textContent=' / v'+VERSION;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,stencil:true});
@@ -118,10 +118,34 @@ function addGravel(group,i,j){
  group.add(mesh);
 }
 function grassGeometry(){const p=[],idx=[];for(let b=0;b<9;b++){const a=b*2.399,base=p.length/3;for(let j=0;j<=8;j++){const t=j/8,w=.045*(1-t),r=.3*t*t;for(const s of [-1,1])p.push(Math.cos(a)*r+s*w*Math.sin(a),t*(.35+.06*b),Math.sin(a)*r-s*w*Math.cos(a));if(j){const k=base+j*2;idx.push(k-2,k-1,k,k-1,k+1,k);}}}const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setIndex(idx);g.computeVertexNormals();return g;}
+// World-space rock microstructure, independent of stretched mesh UVs.
+const detailRock=habitatAssets.rock[1];
+detailRock.onBeforeCompile=s=>{
+ s.vertexShader='varying vec3 reefP;\n'+s.vertexShader.replace('#include <worldpos_vertex>',`#include <worldpos_vertex>
+ vec4 rp=vec4(transformed,1.);
+ #ifdef USE_INSTANCING
+ rp=instanceMatrix*rp;
+ #endif
+ reefP=(modelMatrix*rp).xyz;`);
+ s.fragmentShader=`varying vec3 reefP;
+ float rh(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
+ float rn(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(rh(i),rh(i+vec3(1,0,0)),f.x),mix(rh(i+vec3(0,1,0)),rh(i+vec3(1,1,0)),f.x),f.y),mix(mix(rh(i+vec3(0,0,1)),rh(i+vec3(1,0,1)),f.x),mix(rh(i+vec3(0,1,1)),rh(i+vec3(1,1,1)),f.x),f.y),f.z);}
+ `+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+ float coarse=rn(reefP*1.8),fine=rn(reefP*32.),grain=rn(reefP*85.);
+ float seam=1.-smoothstep(.015,.07,abs(sin(reefP.y*5.+reefP.x*.9+coarse*2.)));
+ float algae=smoothstep(.52,.72,rn(reefP*3.5)+.15*fine);
+ diffuseColor.rgb*=.65+.45*coarse+.22*fine+.12*grain-.24*seam;
+ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.09,.15,.055)*( .7+.5*fine),algae*.8);
+ `).replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+ float relief=rn(reefP*24.)*.035+rn(reefP*7.)*.08;
+ normal=normalize(normal-dFdx(relief)*normalize(dFdx(vViewPosition))-dFdy(relief)*normalize(dFdy(vViewPosition)));
+ `);
+};
+function anemoneGeometry(){const g=new THREE.BufferGeometry(),p=[],idx=[];for(let b=0;b<22;b++){const a=b*2.399,base=p.length/3;for(let j=0;j<=8;j++){const t=j/8,r=.08+.23*t,y=.08+.25*Math.sin(t*2.1),w=.025*(1-.85*t);for(let k=0;k<5;k++){const q=k*6.283/5;p.push(Math.cos(a)*(r+w*Math.cos(q)),y+w*Math.sin(q),Math.sin(a)*(r+w*Math.cos(q)));}if(j)for(let k=0;k<5;k++){const x=base+j*5+k,z=base+j*5+(k+1)%5;idx.push(x-5,z-5,x,z-5,z,x);}}}g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setIndex(idx);g.computeVertexNormals();return g;}
 const reefAssets=[
  [grassGeometry(),new THREE.MeshStandardMaterial({color:0x526c36,side:THREE.DoubleSide,roughness:.9})],
- [new THREE.SphereGeometry(.35,16,10),new THREE.MeshStandardMaterial({color:0xa77945,roughness:.94})],
- [new THREE.TorusGeometry(.22,.09,8,16).rotateX(Math.PI/2),new THREE.MeshStandardMaterial({color:0xa46c61,roughness:.8})],
+ [new THREE.SphereGeometry(.35,24,16),new THREE.MeshStandardMaterial({color:0xa77945,roughness:.94})],
+ [anemoneGeometry(),new THREE.MeshStandardMaterial({color:0xa46c61,roughness:.8})],
  [habitatAssets.rock[0],habitatAssets.rock[1]]
 ];
 function populateReef(group,i,j){
