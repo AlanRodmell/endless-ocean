@@ -2,7 +2,7 @@ import {starfishGeometry,urchinGeometry,archGeometry,kelpBladeGeometry} from './
 import * as THREE from 'three';
 import {createOceanSystem} from './ocean.js';
 import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js?v=0.2.9';
-const VERSION='0.2.12';
+const VERSION='0.2.13';
 const $=id=>document.getElementById(id),canvas=$('c');
 $('version').textContent=' / v'+VERSION;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,stencil:true});
@@ -67,7 +67,7 @@ const sedimentCtx=sedimentCanvas.getContext('2d'),sedimentPixels=sedimentCtx.cre
 for(let y=0;y<256;y++)for(let x=0;x<256;x++){const a=x/256*Math.PI*2,b=y/256*Math.PI*2;const ripple=Math.sin(a*9+Math.sin(b*2)*1.4+Math.cos(a*2-b*3)*.7);const grain=hash(x,y,91)-.5;const v=Math.round(128+23*ripple+22*grain+12*Math.sin(a*3+b*4));const i=(y*256+x)*4;sedimentPixels.data.set([v,v,v,255],i);}
 sedimentCtx.putImageData(sedimentPixels,0,0);
 const sedimentTexture=new THREE.CanvasTexture(sedimentCanvas);sedimentTexture.wrapS=sedimentTexture.wrapT=THREE.RepeatWrapping;sedimentTexture.repeat.set(32,32);sedimentTexture.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
-const rockMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,bumpMap:sedimentTexture,bumpScale:.22});
+const rockMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1});
 
 
 // Approximate moving caustic illumination on the seabed, fading with depth.
@@ -75,13 +75,27 @@ const causticTime={value:0};
 rockMat.onBeforeCompile=shader=>{
  shader.uniforms.deepTime=causticTime;
  shader.vertexShader='varying vec3 deepPosition;\n'+shader.vertexShader.replace('#include <worldpos_vertex>','#include <worldpos_vertex>\n deepPosition=(modelMatrix*vec4(transformed,1.0)).xyz;');
- shader.fragmentShader='uniform float deepTime; varying vec3 deepPosition;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
- float strata=sin(deepPosition.y*3.8+deepPosition.x*.21+deepPosition.z*.12+sin(deepPosition.x*.17)*.8); strata=.55*strata+.45*pow(abs(strata),8.);
- float mottling=sin(deepPosition.x*.8+sin(deepPosition.z*.7)*2.)*sin(deepPosition.z*.93+deepPosition.y*.4);
- float slope=1.-abs(normalize(cross(dFdx(deepPosition),dFdy(deepPosition))).y);
- vec3 sand=vec3(.32,.27,.19)*(1.+.16*mottling);
- vec3 stone=vec3(.16,.19,.17)*(1.+.22*strata+.12*mottling);
- diffuseColor.rgb=mix(diffuseColor.rgb,mix(sand,stone,smoothstep(.12,.55,slope)),.72);
+ shader.fragmentShader=`uniform float deepTime; varying vec3 deepPosition;
+ float sh(vec3 p){p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}
+ float sn(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(mix(sh(i),sh(i+vec3(1,0,0)),f.x),mix(sh(i+vec3(0,1,0)),sh(i+vec3(1,1,0)),f.x),f.y),mix(mix(sh(i+vec3(0,0,1)),sh(i+vec3(1,0,1)),f.x),mix(sh(i+vec3(0,1,1)),sh(i+vec3(1,1,1)),f.x),f.y),f.z);}
+ `+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+ vec3 p=deepPosition;
+ float broad=sn(p*.13),patch=sn(p*.65),grain=sn(p*65.),chips=sn(p*12.);
+ float slope=1.-abs(normalize(cross(dFdx(p),dFdy(p))).y);
+ float bedrock=smoothstep(.15,.58,slope+.25*(patch-.5)+.16*(broad-.5));
+ float ripple=sin((p.x*.8+p.z*.6)*27.+sn(p*.7)*5.+sn(p*.15)*12.);
+ float band=sin(p.y*4.6+p.x*.24+p.z*.12+patch*2.);
+ float crack=1.-smoothstep(.015,.09,abs(band));
+ vec3 sand=mix(vec3(.19,.15,.10),vec3(.47,.39,.25),broad)*(.82+.14*ripple+.19*grain+.12*chips);
+ vec3 stone=mix(vec3(.075,.09,.085),vec3(.30,.32,.28),patch)*(.8+.22*chips+.13*grain-.35*crack);
+ float algae=smoothstep(.57,.77,sn(p*2.1)+.12*chips)*bedrock;
+ diffuseColor.rgb=mix(mix(sand,stone,bedrock),vec3(.075,.12,.035)*(.7+.6*chips),algae*.8);
+ `).replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+ float relief=mix(.018*ripple+.008*grain,.06*chips-.025*crack,bedrock);
+ vec3 sx=dFdx(-vViewPosition),sy=dFdy(-vViewPosition);
+ vec3 rx=cross(sy,normal),ry=cross(normal,sx);
+ float det=dot(sx,rx);
+ normal=normalize(abs(det)*normal-sign(det)*(dFdx(relief)*rx+dFdy(relief)*ry));
  `).replace('#include <opaque_fragment>',`float a=sin(deepPosition.x*.38+sin(deepPosition.z*.31+deepTime*.7)*2.0+deepTime*.4);float b=sin(deepPosition.z*.45+sin(deepPosition.x*.29-deepTime*.5)*2.0);float c2=sin(deepPosition.x*.72-deepPosition.z*.41+deepTime*.31+sin(deepPosition.z*.55));float caustic=(pow(max(0.0,1.0-abs(a+b)),12.0)*.65+pow(max(0.0,1.0-abs(b+c2)),15.0)*.35)*exp(min(0.0,deepPosition.y)/32.0);outgoingLight+=vec3(.15,.36,.38)*caustic;\n#include <opaque_fragment>`);
 };
 
