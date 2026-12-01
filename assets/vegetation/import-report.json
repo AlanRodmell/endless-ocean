@@ -1,0 +1,22 @@
+{
+  "giant-kelp-lod0.glb": {
+    "status": "ok",
+    "bytes": 859168
+  },
+  "giant-kelp-lod1.glb": {
+    "status": "ok",
+    "bytes": 188172
+  },
+  "giant-kelp-lod2.glb": {
+    "status": "ok",
+    "bytes": 48564
+  },
+  "kelp-clump.glb": {
+    "status": "ok",
+    "bytes": 976108
+  },
+  "kelp-frond-cluster.glb": {
+    "status": "ok",
+    "bytes": 55072
+  }
+}
