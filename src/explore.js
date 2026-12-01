@@ -2,7 +2,7 @@ import {starfishGeometry,urchinGeometry,archGeometry,kelpBladeGeometry} from './
 import * as THREE from 'three';
 import {createOceanSystem} from './ocean.js';
 import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js?v=0.2.9';
-const VERSION='0.2.16';
+const VERSION='0.2.17';
 const $=id=>document.getElementById(id),canvas=$('c');
 $('version').textContent=' / v'+VERSION;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,stencil:true});
@@ -87,6 +87,8 @@ rockMat.onBeforeCompile=shader=>{
  float slope=1.-abs(normalize(cross(dFdx(deepPosition),dFdy(deepPosition))).y);
  vec3 sand=mix(vec3(.23,.19,.135),vec3(.48,.39,.255),sedimentMix)*(1.+.14*mottling+.26*flecks);
  vec3 stone=mix(vec3(.12,.145,.14),vec3(.29,.31,.27),sedimentMix)*(1.+.22*strata+.12*mottling+.18*flecks);
+ float organic=smoothstep(.62,.88,.5+.5*sin(sp.x*1.3+sin(sp.y*.8)*2.)*cos(sp.y*1.7));
+ stone=mix(stone,vec3(.10,.14,.065)*(1.+.2*mottling),organic*.55);
  diffuseColor.rgb=mix(diffuseColor.rgb,mix(sand,stone,smoothstep(.12,.55,slope)),.72);
  `).replace('#include <opaque_fragment>',`float a=sin(deepPosition.x*.38+sin(deepPosition.z*.31+deepTime*.7)*2.0+deepTime*.4);float b=sin(deepPosition.z*.45+sin(deepPosition.x*.29-deepTime*.5)*2.0);float c2=sin(deepPosition.x*.72-deepPosition.z*.41+deepTime*.31+sin(deepPosition.z*.55));float caustic=(pow(max(0.0,1.0-abs(a+b)),12.0)*.65+pow(max(0.0,1.0-abs(b+c2)),15.0)*.35)*exp(min(0.0,deepPosition.y)/32.0);outgoingLight+=vec3(.15,.36,.38)*caustic;\n#include <opaque_fragment>`);
 };
@@ -117,12 +119,23 @@ habitatAssets.kelp[1].onBeforeCompile=shader=>{
  `);
 };
 const gravelGeo=new THREE.SphereGeometry(1,10,7),gravelMat=new THREE.MeshStandardMaterial({color:0x77776b,roughness:.95});
+// Dense localized sediment detail; deterministic and batched by material.
+const shellGeo=new THREE.SphereGeometry(1,16,10,0,Math.PI*2,0,Math.PI*.53);
+{const p=shellGeo.attributes.position;for(let k=0;k<p.count;k++){const x=p.getX(k),z=p.getZ(k),a=Math.atan2(z,x),f=1+.08*Math.cos(a*15);p.setXYZ(k,x*f,p.getY(k)*.38,z*f);}shellGeo.computeVertexNormals();}
+const shellMat=new THREE.MeshStandardMaterial({color:0xc1ad8c,roughness:.78,side:THREE.DoubleSide});
+const shadowCanvas=document.createElement('canvas');shadowCanvas.width=shadowCanvas.height=64;
+{const ctx=shadowCanvas.getContext('2d'),g=ctx.createRadialGradient(32,32,1,32,32,32);g.addColorStop(0,'rgba(15,22,17,0.62)');g.addColorStop(.5,'rgba(15,22,17,0.28)');g.addColorStop(1,'rgba(15,22,17,0)');ctx.fillStyle=g;ctx.fillRect(0,0,64,64);}
+const shadowMap=new THREE.CanvasTexture(shadowCanvas),shadowGeo=new THREE.PlaneGeometry(2,2).rotateX(-Math.PI/2),shadowMat=new THREE.MeshBasicMaterial({map:shadowMap,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,side:THREE.DoubleSide});
 function addGravel(group,i,j){
- if(Math.hypot((i+.5)*size,(j+.5)*size)>420)return;
- const mesh=new THREE.InstancedMesh(gravelGeo,gravelMat,220),obj=new THREE.Object3D(),color=new THREE.Color();
- for(let k=0;k<220;k++){const x=(i+hash(i*223+k,j,seed+70))*size,z=(j+hash(i,j*223+k,seed+71))*size,s=.07+.48*Math.pow(hash(k,i+j,seed+72),2);
- obj.position.set(x,floorHeight(x,z,seed)+s*.15,z);obj.scale.set(s,s*.48,s*.8);obj.rotation.set(k*.7,k*2.4,k*.13);obj.updateMatrix();mesh.setMatrixAt(k,obj.matrix);color.setHSL(.09,.12,.28+.25*hash(k,j,seed+73));mesh.setColorAt(k,color);}
- group.add(mesh);
+ if(i< -1||i>0||j< -1||j>0)return;
+ const items=[],shells=[],obj=new THREE.Object3D(),color=new THREE.Color();
+ for(let k=0;k<1800;k++){const x=(i+hash(i*223+k,j,seed+70))*size,z=(j+hash(i,j*223+k,seed+71))*size;if(Math.hypot(x,z)>110)continue;
+ const patch=.5+.5*Math.sin(x*.37+Math.cos(z*.21)*2)*Math.cos(z*.29);if(hash(k,i+j,seed+74)>patch)continue;
+ const s=.045+.48*Math.pow(hash(k,i+j,seed+72),3),y=floorHeight(x,z,seed);items.push({x,y,z,s,k});if(k%5===0)shells.push({x:x+.25,z:z+.15,y:floorHeight(x+.25,z+.15,seed),s:.07+.12*hash(k,j,seed+75),k});}
+ // Close inspection area has a dense mixed deposit rather than widely spaced props.
+ for(let k=0;k<650;k++){const x=(hash(k,7,seed+76)-.5)*36,z=(hash(k,8,seed+77)-.5)*36;if(Math.floor(x/size)!==i||Math.floor(z/size)!==j)continue;const s=.035+.23*Math.pow(hash(k,9,seed+78),2);items.push({x,z,y:floorHeight(x,z,seed),s,k});if(k%4===0)shells.push({x,z:z+.18,y:floorHeight(x,z+.18,seed),s:.06+.12*hash(k,10,seed+79),k});}
+ for(const [list,geo,mat,isShell] of [[items,gravelGeo,gravelMat,false],[shells,shellGeo,shellMat,true]]){if(!list.length)continue;const mesh=new THREE.InstancedMesh(geo,mat,list.length);list.forEach(({x,y,z,s,k},n)=>{obj.position.set(x,y+s*(isShell?.03:.22),z);obj.scale.set(s,isShell?s:s*.6,s*.8);obj.rotation.set(isShell?0:k*.37,k*2.399,isShell?0:k*.19);obj.updateMatrix();mesh.setMatrixAt(n,obj.matrix);color.setHSL(isShell?.09:.08,isShell?.15:.12,.38+.32*hash(k,j,seed+73));mesh.setColorAt(n,color);});group.add(mesh);}
+ const large=items.filter(o=>o.s>.18);if(large.length){const mesh=new THREE.InstancedMesh(shadowGeo,shadowMat,large.length);large.forEach(({x,y,z,s},k)=>{obj.position.set(x,y+.04,z);obj.rotation.set(0,0,0);obj.scale.set(s*1.7,1,s*1.4);obj.updateMatrix();mesh.setMatrixAt(k,obj.matrix);});group.add(mesh);}
 }
 function grassGeometry(){const p=[],idx=[];for(let b=0;b<9;b++){const a=b*2.399,base=p.length/3;for(let j=0;j<=8;j++){const t=j/8,w=.045*(1-t),r=.3*t*t;for(const s of [-1,1])p.push(Math.cos(a)*r+s*w*Math.sin(a),t*(.35+.06*b),Math.sin(a)*r-s*w*Math.cos(a));if(j){const k=base+j*2;idx.push(k-2,k-1,k,k-1,k+1,k);}}}const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setIndex(idx);g.computeVertexNormals();return g;}
 // World-space rock microstructure, independent of stretched mesh UVs.
@@ -181,9 +194,9 @@ function populateHabitat(key,i,j){
 }
 
 function stream(){const cx=Math.floor(pos.x/size),cz=Math.floor(pos.z/size);for(let i=cx-2;i<=cx+2;i++)for(let j=cz-2;j<=cz+2;j++){const key=i+':'+j;if(terrain.has(key))continue;
-const geo=new THREE.PlaneGeometry(size,size,Math.abs(i)<2&&Math.abs(j)<2?128:64,Math.abs(i)<2&&Math.abs(j)<2?128:64).rotateX(-Math.PI/2),p=geo.attributes.position,colors=[];for(let k=0;k<p.count;k++){const x=p.getX(k)+(i+.5)*size,z=p.getZ(k)+(j+.5)*size,y=floorHeight(x,z,seed);p.setY(k,y);const slope=Math.hypot(floorHeight(x+4,z,seed)-floorHeight(x-4,z,seed),floorHeight(x,z+4,seed)-floorHeight(x,z-4,seed))/8;const grain=hash(Math.floor(x/8),Math.floor(z/8),seed);const c=new THREE.Color().setHSL(.10+.07*Math.min(1,slope),.12+.10*grain,.20+.12*grain-.07*Math.min(1,slope));colors.push(c.r,c.g,c.b);}geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));geo.computeVertexNormals();const normals=geo.attributes.normal;for(let k=0;k<p.count;k++){const x=p.getX(k)+(i+.5)*size,z=p.getZ(k)+(j+.5)*size;const dx=(floorHeight(x+2,z,seed)-floorHeight(x-2,z,seed))/4,dz=(floorHeight(x,z+2,seed)-floorHeight(x,z-2,seed))/4,n=Math.hypot(dx,1,dz);normals.setXYZ(k,-dx/n,1/n,-dz/n);}normals.needsUpdate=true;const mesh=new THREE.Mesh(geo,rockMat);mesh.position.set((i+.5)*size,0,(j+.5)*size);scene.add(mesh);terrain.set(key,mesh);populateHabitat(key,i,j);
+const geo=new THREE.PlaneGeometry(size,size,Math.abs(i)<2&&Math.abs(j)<2?192:64,Math.abs(i)<2&&Math.abs(j)<2?192:64).rotateX(-Math.PI/2),p=geo.attributes.position,colors=[];for(let k=0;k<p.count;k++){const x=p.getX(k)+(i+.5)*size,z=p.getZ(k)+(j+.5)*size,y=floorHeight(x,z,seed);p.setY(k,y);const slope=Math.hypot(floorHeight(x+4,z,seed)-floorHeight(x-4,z,seed),floorHeight(x,z+4,seed)-floorHeight(x,z-4,seed))/8;const grain=hash(Math.floor(x/8),Math.floor(z/8),seed);const c=new THREE.Color().setHSL(.10+.07*Math.min(1,slope),.12+.10*grain,.20+.12*grain-.07*Math.min(1,slope));colors.push(c.r,c.g,c.b);}geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));geo.computeVertexNormals();const normals=geo.attributes.normal;for(let k=0;k<p.count;k++){const x=p.getX(k)+(i+.5)*size,z=p.getZ(k)+(j+.5)*size;const dx=(floorHeight(x+2,z,seed)-floorHeight(x-2,z,seed))/4,dz=(floorHeight(x,z+2,seed)-floorHeight(x,z-2,seed))/4,n=Math.hypot(dx,1,dz);normals.setXYZ(k,-dx/n,1/n,-dz/n);}normals.needsUpdate=true;const mesh=new THREE.Mesh(geo,rockMat);mesh.position.set((i+.5)*size,0,(j+.5)*size);scene.add(mesh);terrain.set(key,mesh);populateHabitat(key,i,j);
 const f=discovery(i,j,seed);if(f){const m=new THREE.Mesh(featureGeo,featureMat);m.position.set(f.x,f.y,f.z);scene.add(m);features.set(key,{...f,mesh:m});}}
-for(const [key,m] of terrain){const [i,j]=key.split(':').map(Number);if(Math.abs(i-cx)>2||Math.abs(j-cz)>2){scene.remove(m);m.geometry.dispose();terrain.delete(key);const hg=habitatMeshes.get(key);if(hg){scene.remove(hg);for(const m of hg.children)m.dispose();habitatMeshes.delete(key);}const f=features.get(key);if(f){scene.remove(f.mesh);features.delete(key);}}}}
+for(const [key,m] of terrain){const [i,j]=key.split(':').map(Number);if(Math.abs(i-cx)>2||Math.abs(j-cz)>2){scene.remove(m);m.geometry.dispose();terrain.delete(key);const hg=habitatMeshes.get(key);if(hg){scene.remove(hg);for(const m of hg.children)if(m.isInstancedMesh)m.dispose();habitatMeshes.delete(key);}const f=features.get(key);if(f){scene.remove(f.mesh);features.delete(key);}}}}
 const keys=new Set(),aliases={arrowup:'w',arrowdown:'s',arrowleft:'a',arrowright:'d'};
 addEventListener('keydown',e=>{if(e.target.tagName==='BUTTON')return;const k=aliases[e.key.toLowerCase()]||e.key.toLowerCase();if('wasdqe'.includes(k)&&k.length===1){e.preventDefault();keys.add(k);returning=false;}});
 addEventListener('keyup',e=>keys.delete(aliases[e.key.toLowerCase()]||e.key.toLowerCase()));addEventListener('blur',()=>keys.clear());document.addEventListener('visibilitychange',()=>keys.clear());
