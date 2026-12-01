@@ -321,9 +321,15 @@ vec2 grad(vec2 p) {
 // translating noise alone. Filter each octave by its screen-space footprint.
 vec2 capillarySlope(vec2 p,vec2 d,float wavelength,float phase,float slope){
   float k=6.2831853/wavelength;
-  float f=k*dot(d,p)-sqrt(9.81*k+0.000073*k*k*k)*uTime+phase;
-  float filterWeight=1.0-smoothstep(0.8,3.0,fwidth(k*dot(d,p)));
-  return d*(cos(f)*slope*filterWeight);
+  // Domain-warped, spatially modulated packets avoid coherent parallel stripes.
+  vec2 side=vec2(-d.y,d.x);
+  float along=dot(d,p),across=dot(side,p);
+  vec2 packet=vec2(along*.32,across*.67)/max(wavelength,.1);
+  float warp=(noise(packet*.65+phase)-.5)*3.8+(noise(packet*.28+phase*2.1)-.5)*4.2;
+  float f=k*along-sqrt(9.81*k+0.000073*k*k*k)*uTime+phase+warp;
+  float filterWeight=1.0-smoothstep(.55,2.4,fwidth(f));
+  float envelope=.28+.72*noise(packet*.42+vec2(-uTime*.12,phase));
+  return d*(cos(f)*slope*filterWeight*envelope);
 }
 float waterFresnel(float cosI){
   // Unpolarized dielectric reflectance, air to seawater (IOR ~1.333).
@@ -365,9 +371,12 @@ void main() {
   vec2 g3=grad(p*5.2+uWind*uTime*0.73);
   float detail=mix(0.15,1.25,clamp(uWindStrength/2.0,0.0,1.0));
   vec2 crossWind=vec2(-uWind.y,uWind.x);
-  vec2 cap=capillarySlope(p,uWind,0.85,0.7,0.058)
-    +capillarySlope(p,normalize(uWind+crossWind*0.43),0.37,2.4,0.036)
-    +capillarySlope(p,normalize(uWind-crossWind*0.8),0.16,4.1,0.021);
+  vec2 cap=capillarySlope(p,uWind,0.85,0.7,0.031)
+    +capillarySlope(p,normalize(uWind+crossWind*0.43),0.37,2.4,0.026)
+    +capillarySlope(p,normalize(uWind-crossWind*0.8),0.16,4.1,0.018)
+    +capillarySlope(p,normalize(uWind-crossWind*.35),1.37,5.3,.023);
+  // Keep a continuous stochastic slope field under the wave packets.
+  cap+=g2*.018;
   vec2 oldSlope=g1*0.1+g2*0.06+g3*0.025;
   vec2 wetSlope=g1*0.055+g2*0.035+cap;
   vec2 slope=mix(oldSlope,wetSlope,uWetness)*fade*detail;
@@ -455,7 +464,7 @@ void main() {
   rough=mix(rough,wetRough,uWetness);
   // Broaden subpixel glints to reduce flicker at distance.
   float normalVariance=dot(dFdx(N),dFdx(N))+dot(dFdy(N),dFdy(N));
-  float a2=clamp(rough*rough+normalVariance*0.16,0.0016,0.18);
+  float a2=clamp(rough*rough+min(normalVariance,.12)*0.12,0.0016,0.18);
   float denom=ndh*ndh*(a2-1.0)+1.0;
   float D=a2/max(0.0001,3.14159*denom*denom);
   float ndl=max(dot(N,L),0.0);
@@ -482,7 +491,8 @@ void main() {
   float crestFoam = smoothstep(0.22, 0.52, z + (fn - 0.5) * 0.08);
   // Break the smooth foam edge into elongated, wind-aligned wet streaks.
   vec2 foamP=vec2(dot(p,uWind),dot(p,vec2(-uWind.y,uWind.x)));
-  float streak=fbm2(foamP*vec2(0.65,3.8)-vec2(uTime*0.21,0.0));
+  vec2 foamWarp=vec2(noise(p*.45),noise(p*.53+13.0))-.5;
+  float streak=fbm2((foamP+foamWarp*1.4)*vec2(0.85,2.6)-vec2(uTime*0.21,0.0));
   crestFoam*=mix(1.0,mix(0.42,1.0,smoothstep(0.28,0.68,streak)),uWetness);
   float crestRidges=smoothstep(0.28,0.5,z)*smoothstep(0.28,0.62,fn);
   crestFoam=max(crestFoam,crestRidges*0.9);
