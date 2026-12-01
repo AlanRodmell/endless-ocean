@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import {createOceanSystem} from './ocean.js';
 import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js';
+const VERSION='0.2.1';
 const $=id=>document.getElementById(id),canvas=$('c');
+$('version').textContent=' / v'+VERSION;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,stencil:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;
 const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(65,1,.15,2500),ocean=createOceanSystem();
@@ -87,12 +89,13 @@ const fishGeo=fishGeometry(),fishMat=new THREE.MeshStandardMaterial({color:0x739
 const fish=new THREE.InstancedMesh(fishGeo,fishMat,72);fish.frustumCulled=false;scene.add(fish);
 const bubble=new THREE.InstancedMesh(new THREE.SphereGeometry(1,8,6),new THREE.MeshBasicMaterial({color:0xb9e8ef,transparent:true,opacity:.35,depthWrite:false}),48);bubble.frustumCulled=false;scene.add(bubble);
 const dummy=new THREE.Object3D(),bubbleState=Array.from({length:48},()=>({age:99,x:0,y:0,z:0}));let bubbleClock=0,bubbleIndex=0;
-let audioCtx=null,breathGain=null,breathFilter=null;
-function enableBreath(){if(audioCtx){audioCtx.resume();return;}const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;audioCtx=new AC();const buffer=audioCtx.createBuffer(1,audioCtx.sampleRate*2,audioCtx.sampleRate),data=buffer.getChannelData(0);for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1;const source=audioCtx.createBufferSource();source.buffer=buffer;source.loop=true;breathFilter=audioCtx.createBiquadFilter();breathFilter.type='bandpass';breathFilter.frequency.value=550;breathGain=audioCtx.createGain();breathGain.gain.value=0;source.connect(breathFilter).connect(breathGain).connect(audioCtx.destination);source.start();}
-let soundEnabled=false;const soundButton=document.createElement('button');soundButton.textContent='Sound: off';document.getElementById('actions').prepend(soundButton);soundButton.onclick=()=>{soundEnabled=!soundEnabled;if(soundEnabled)enableBreath();soundButton.textContent='Sound: '+(soundEnabled?'on':'off');};
+let audioCtx=null,breathGain=null,breathFilter=null,seaGain=null;
+function enableBreath(){if(audioCtx)return audioCtx.resume();const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;audioCtx=new AC();const buffer=audioCtx.createBuffer(1,audioCtx.sampleRate*2,audioCtx.sampleRate),data=buffer.getChannelData(0);for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1;const source=audioCtx.createBufferSource();source.buffer=buffer;source.loop=true;breathFilter=audioCtx.createBiquadFilter();breathFilter.type='bandpass';breathFilter.frequency.value=550;breathGain=audioCtx.createGain();breathGain.gain.value=0;source.connect(breathFilter).connect(breathGain).connect(audioCtx.destination);const seaFilter=audioCtx.createBiquadFilter();seaFilter.type='lowpass';seaFilter.frequency.value=180;seaGain=audioCtx.createGain();seaGain.gain.value=0;source.connect(seaFilter).connect(seaGain).connect(audioCtx.destination);source.start();return audioCtx.resume();}
+let soundEnabled=false;const soundButton=document.createElement('button');soundButton.textContent='Sound: off';document.getElementById('actions').prepend(soundButton);soundButton.onclick=async()=>{soundEnabled=!soundEnabled;try{if(soundEnabled){await enableBreath();if(!audioCtx||audioCtx.state!=='running')throw Error('Audio unavailable');}soundButton.textContent='Sound: '+(soundEnabled?'on':'off');}catch(e){soundEnabled=false;soundButton.textContent='Sound: retry';$('status').textContent=e.message;}};
 function atmosphere(dt,t,under,depth){
  fish.visible=under&&depth<900;bubble.visible=under;
- if(breathGain){const phase=(Math.sin(t*1.5)+1)*.5;breathGain.gain.setTargetAtTime(under&&soundEnabled&&!document.hidden ? .045*phase : 0,audioCtx.currentTime,.15);breathFilter.frequency.setTargetAtTime(350+phase*650,audioCtx.currentTime,.2);}
+ if(breathGain){const phase=(Math.sin(t*1.5)+1)*.5;breathGain.gain.setTargetAtTime(under&&soundEnabled&&!document.hidden ? .32*(.15+.85*phase) : 0,audioCtx.currentTime,.15);breathFilter.frequency.setTargetAtTime(350+phase*650,audioCtx.currentTime,.2);}
+ if(seaGain)seaGain.gain.setTargetAtTime(soundEnabled&&!document.hidden?(under ? .12 : .30):0,audioCtx.currentTime,.2);
  if(!under){for(const b of bubbleState)b.age=99;return;}
  bubbleClock+=dt;if(bubbleClock>.11&&Math.sin(t*1.5)>0){bubbleClock=0;const b=bubbleState[bubbleIndex++%48];b.age=0;b.x=pos.x+forward.x*.35;b.y=pos.y-.25;b.z=pos.z+forward.z*.35;}
  for(let i=0;i<48;i++){const b=bubbleState[i];b.age+=dt;b.y+=dt*.65;dummy.position.set(b.x+Math.sin(b.age*3+i)*.07,b.y,b.z);dummy.rotation.set(0,0,0);dummy.scale.setScalar(b.age<5?.025+b.age*.012:0);dummy.updateMatrix();bubble.setMatrixAt(i,dummy.matrix);}bubble.instanceMatrix.needsUpdate=true;
