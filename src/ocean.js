@@ -172,7 +172,7 @@ export function createOceanSystem() {
     uChop: { value: 0.75 },
     uBig: { value: 0.55 },
     uW: { value: uW },
-    uWetness:{value:0.8},uHybrid:{value:1},uSpecC:{value:detailTexture},uShortOffset:{value:shortOffset},
+    uWetness:{value:0.8},uSceneReflection:{value:null},uReflectionMatrix:{value:new THREE.Matrix4()},uReflectionPlane:{value:0},uReflectionEnabled:{value:0},uHybrid:{value:1},uSpecC:{value:detailTexture},uShortOffset:{value:shortOffset},
     uPhase: { value: uPhase },uLab:{value:0},uLabQ:{value:uLabQ},
     uOff: { value: new THREE.Vector2() }, // Snapped grid origin in local world space
     uOrigin: { value: new THREE.Vector2() }, // Floating-origin world accumulator for texture/noise continuity
@@ -291,7 +291,9 @@ void main() {
       `
 uniform float uAmp, uChop, uBig;
 uniform vec2 uWind, uOrigin;
-uniform float uWindStrength,uWetness;
+uniform float uWindStrength,uWetness,uReflectionPlane,uReflectionEnabled;
+uniform sampler2D uSceneReflection;
+uniform mat4 uReflectionMatrix;
 uniform vec4 uBoatMotion;
 uniform vec4 uFoamPatches[32];
 uniform vec4 uBoat, uBoatHull;
@@ -405,6 +407,20 @@ void main() {
   vec3 refl = reflectedSky(R);
   // Keep brighter reflections at glancing angles without whitening the water body.
   refl *= mix(1.0,1.12,uWetness);
+  // Local planar reflection of the actual vessel and surrounding sky.
+  // Fade away from the vessel and from the reference plane to avoid
+  // claiming exact reflections on steep, non-planar storm waves.
+  if(uReflectionEnabled>0.5){
+    vec4 projected=uReflectionMatrix*vec4(vWorld.x,uReflectionPlane,vWorld.z,1.0);
+    vec2 uv=projected.xy/max(projected.w,0.001)*0.5+0.5;
+    vec2 distortion=N.xz*0.035+vec2(slope.x,slope.y)*0.018;
+    uv+=distortion;
+    float edge=smoothstep(0.0,0.06,min(min(uv.x,uv.y),min(1.0-uv.x,1.0-uv.y)));
+    float nearBoat=1.0-smoothstep(12.0,42.0,length(bp));
+    float planeFit=1.0-smoothstep(0.7,4.0,abs(vWorld.y-uReflectionPlane));
+    float weight=edge*nearBoat*planeFit*step(0.001,projected.w)*uWetness*0.85;
+    refl=mix(refl,texture2D(uSceneReflection,clamp(uv,0.0,1.0)).rgb,weight);
+  }
 
   // Deeper pelagic water color with subtle clarity & subsurface scattering near crests
   float hn = clamp(vH / (2.2 * uAmp + 3.2 * uBig + 0.001) + 0.5, 0.0, 1.0);
@@ -413,7 +429,11 @@ void main() {
   float opticalDepth=0.5+2.5*(1.0-hn)+1.8*(1.0-ndv);
   vec3 transmission=exp(-vec3(1.15,0.38,0.18)*opticalDepth);
   vec3 body = (deepCol + shallowTint*transmission*0.62) * (0.14 + 0.86 * dy);
-  vec3 wetBody=(vec3(0.004,0.027,0.040)+vec3(0.008,0.085,0.10)*transmission)*(0.14+0.86*dy);
+  // Low-frequency optical variation from the actual wave normals.
+  float skyExposure=clamp(normalize(vN).y,0.0,1.0);
+  float facing=clamp(dot(normalize(vN),L)*0.5+0.5,0.0,1.0);
+  vec3 wetBody=(vec3(0.003,0.019,0.029)+vec3(0.008,0.085,0.10)*transmission)*(0.14+0.86*dy);
+  wetBody*=mix(0.72,1.22,skyExposure)*mix(0.88,1.12,facing);
   body=mix(body,wetBody,uWetness);
 
   float sss = pow(clamp(dot(V, -L + N * 0.35) * 0.5 + 0.5, 0.0, 1.0), 4.0) * smoothstep(0.5, 0.85, hn);
@@ -457,6 +477,10 @@ void main() {
   float zTrail = vTrailJ;
   float fn = noise(p * 1.3 + vec2(3.0, uTime * 0.08)) * 0.6 + noise(p * 3.1 - uTime * 0.16) * 0.4;
   float crestFoam = smoothstep(0.22, 0.52, z + (fn - 0.5) * 0.08);
+  // Break the smooth foam edge into elongated, wind-aligned wet streaks.
+  vec2 foamP=vec2(dot(p,uWind),dot(p,vec2(-uWind.y,uWind.x)));
+  float streak=fbm2(foamP*vec2(0.65,3.8)-vec2(uTime*0.21,0.0));
+  crestFoam*=mix(1.0,mix(0.42,1.0,smoothstep(0.28,0.68,streak)),uWetness);
   float crestRidges=smoothstep(0.28,0.5,z)*smoothstep(0.28,0.62,fn);
   crestFoam=max(crestFoam,crestRidges*0.9);
   float trailFoam = smoothstep(0.26, 0.56, zTrail + (fn - 0.5) * 0.08) * 0.42;

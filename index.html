@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <title>Endless Ocean — Hybrid Seas v0.10.1</title>
+    <title>Endless Ocean — Hybrid Seas v0.10.2</title>
     <style>
       :root {
         box-sizing: border-box;
@@ -212,7 +212,7 @@
 
     <div id="ui">
       <div class="panel-header">
-        <span class="title">Endless Ocean <small>v0.10.1</small></span>
+        <span class="title">Endless Ocean <small>v0.10.2</small></span>
         <div class="header-actions">
           <button id="audioBtn" title="Toggle ocean audio">
             Audio: Off
@@ -292,6 +292,7 @@
         <div class="section">
           <div class="section-title">Sea &amp; Atmosphere</div>
           <label>Storm lightning <input id="lightning" type="checkbox" checked /></label>
+          <label>Vessel reflections <input id="sceneReflections" type="checkbox" checked title="Local scene reflections; disabled on low graphics"/></label>
           <label>Water gloss <input id="wetness" type="range" min="0" max="1" step="0.05" value="0.8" title="Water optics only; does not change wave physics"/></label>
           <label>Wave model <select id="waveModel"><option value="gerstner">Standard</option><option value="hybrid" selected>Hybrid (recommended)</option></select></label>
           <label>Wind direction <input id="windHeading" type="range" min="0" max="360" step="5" value="30" title="Wind and spray direction; wave headings remain independent"/></label>

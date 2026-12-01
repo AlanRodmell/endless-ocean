@@ -102,6 +102,41 @@ function refreshEnvironment() {
   scene.environment = envRT.texture;
 }
 
+// Local scene reflection. One bounded render pass, disabled at low quality.
+const reflectionCamera=new THREE.PerspectiveCamera();
+const reflectionTarget=new THREE.WebGLRenderTarget(512,288,{depthBuffer:true,stencilBuffer:false,minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter});
+const reflectionDir=new THREE.Vector3(),reflectionUp=new THREE.Vector3(),reflectionLook=new THREE.Vector3();
+const reflectionClip=new THREE.Plane(new THREE.Vector3(0,1,0),0);
+let reflectionFrame=0;
+function renderWaterReflection(){
+ const u=ocean.uniforms;
+ if(activeQuality==="low"||!$("sceneReflections").checked||camera.position.y<0.6){u.uReflectionEnabled.value=0;return;}
+ const plane=ocean.getWaveHeight(boat.state.x,boat.state.z);
+ if(camera.position.y<plane+0.6){u.uReflectionEnabled.value=0;return;}
+ // Keep reflection matrices and textures synchronized; half-rate on medium.
+ if(activeQuality==="medium"&&reflectionFrame++%2===1&&u.uReflectionEnabled.value>0)return;
+ const width=activeQuality==="high"?768:512,height=Math.max(128,Math.round(width/camera.aspect));
+ if(reflectionTarget.width!==width||reflectionTarget.height!==height)reflectionTarget.setSize(width,height);
+ reflectionCamera.copy(camera,false);
+ camera.getWorldDirection(reflectionDir);reflectionDir.y*=-1;
+ reflectionUp.set(0,1,0).applyQuaternion(camera.quaternion);reflectionUp.y*=-1;reflectionUp.negate();
+ reflectionCamera.position.set(camera.position.x,2*plane-camera.position.y,camera.position.z);
+ reflectionCamera.up.copy(reflectionUp);reflectionLook.copy(reflectionCamera.position).add(reflectionDir);reflectionCamera.lookAt(reflectionLook);reflectionCamera.updateMatrixWorld(true);
+ const oldTarget=renderer.getRenderTarget(),oldClips=renderer.clippingPlanes,oldShadows=renderer.shadowMap.autoUpdate;
+ const waterVisible=ocean.mesh.visible,rainVisible=ocean.rainMesh.visible,gaugeVisible=gauge.visible;
+ const domePos=ocean.dome.position.clone();
+ try{
+  ocean.mesh.visible=false;ocean.rainMesh.visible=false;gauge.visible=false;ocean.dome.position.copy(reflectionCamera.position);
+  reflectionClip.constant=-plane+0.25;renderer.clippingPlanes=[reflectionClip];renderer.shadowMap.autoUpdate=false;
+  renderer.setRenderTarget(reflectionTarget);renderer.clear();renderer.render(scene,reflectionCamera);
+  u.uReflectionMatrix.value.multiplyMatrices(reflectionCamera.projectionMatrix,reflectionCamera.matrixWorldInverse);
+  u.uReflectionPlane.value=plane;u.uSceneReflection.value=reflectionTarget.texture;u.uReflectionEnabled.value=1;
+ }finally{
+  renderer.setRenderTarget(oldTarget);renderer.clippingPlanes=oldClips;renderer.shadowMap.autoUpdate=oldShadows;
+  ocean.mesh.visible=waterVisible;ocean.rainMesh.visible=rainVisible;gauge.visible=gaugeVisible;ocean.dome.position.copy(domePos);
+ }
+}
+
 // ---- Ocean observation cameras ----
 const CAM_PRESETS = {rail:{dist:18.5,pitch:0.21,lookY:2.5},idle:{dist:42,pitch:0.24,lookY:2.2},sea:{dist:105,pitch:0.29,lookY:2},water:{dist:32,pitch:0.02,lookY:0.2}};
 let camPreset="idle", onDeck=false, cinematic=false, yaw=0.68, pitch=0.24, targetPitch=pitch, dist=42, targetDist=dist, lookY=2.2;
@@ -278,7 +313,7 @@ function moveWorkshopControls(ids,destination){for(const id of ids){const label=
 function setWorkshop(open){
  if(open===workshopOpen)return;
  workshopOpen=open;document.body.classList.toggle("workshop-active",open);$("workshop").hidden=!open;
- if(open){document.body.classList.remove("immersive");$("restoreUi").hidden=true;moveWorkshopControls(["waveModel","seaPreset","amp","big","chop","quality"],"workshopWaveControls");moveWorkshopControls(["wx","sun","windHeading","spd","lightning","wetness"],"workshopAtmosphere");$("calibration").checked=true;$("calibration").dispatchEvent(new Event("change"));workshopTime=0;$("workshopPause").checked=false;applyLab();gauge.visible=$("workshopGauge").checked; $("closeWorkshop").focus();}
+ if(open){document.body.classList.remove("immersive");$("restoreUi").hidden=true;moveWorkshopControls(["waveModel","seaPreset","amp","big","chop","quality"],"workshopWaveControls");moveWorkshopControls(["wx","sun","windHeading","spd","lightning","wetness","sceneReflections"],"workshopAtmosphere");$("calibration").checked=true;$("calibration").dispatchEvent(new Event("change"));workshopTime=0;$("workshopPause").checked=false;applyLab();gauge.visible=$("workshopGauge").checked; $("closeWorkshop").focus();}
  else{if(labModes){ocean.setLab(null,boat.state.x,boat.state.z);labModes=null;}for(const [label,marker] of movedControls)marker.replaceWith(label);movedControls.length=0;$("calibration").checked=false;$("calibration").dispatchEvent(new Event("change"));$("workshopPause").checked=false;$("openWorkshop").focus();}
 }
 $("openWorkshop").onclick=()=>setWorkshop(true);
@@ -450,6 +485,7 @@ function frame(now) {
     engineMode: boat.systems.engine,
   });
 
+  renderWaterReflection();
   renderer.render(scene, camera);
 
   // HUD & Adaptive Resolution
