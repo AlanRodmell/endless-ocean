@@ -131,6 +131,7 @@ function applyQuality(level){
   renderer.shadowMap.enabled=level!=="low";
   resize();
 }
+$("waveModel").onchange=e=>ocean.setWaveModel(e.target.value);
 $("quality").onchange=e=>{qualityMode=e.target.value;slowWindows=fastWindows=0;applyQuality(qualityMode==="auto"?"medium":qualityMode);if(qualityMode!=="auto"){pr=maxPR;renderer.setPixelRatio(pr);resize();}};
 
 // ---- Weather & Time-of-Day ----

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import {createSpectralBand} from "./spectral.js";
 
 // ---- Shared Gerstner wave spectrum ----
 export const WIND_ANGLE = 0.5;
@@ -147,6 +148,13 @@ export function createOceanSystem() {
 
   // Wrapped phases passed to GPU (vec4/float array)
   const uPhase = new Float32Array(WAVE_COUNT);
+  const bands=[createSpectralBand({n:64,length:240,peak:36,width:0.65,heading:0.5,seed:71}),createSpectralBand({n:64,length:960,peak:210,width:0.38,heading:1.25,seed:93})];
+  const spectralTextures=bands.map(b=>{const t=new THREE.DataTexture(b.data,b.n,b.n,THREE.RGBAFormat,THREE.FloatType);t.minFilter=t.magFilter=THREE.NearestFilter;t.generateMipmaps=false;t.needsUpdate=true;return t;});
+  let spectralEnabled=false,spectralTime=0;
+  const spectralOffset=new THREE.Vector4();
+  const spectralA=new Float32Array(4),spectralB=new Float32Array(4);
+  function setWaveModel(name){spectralEnabled=name==="fft";uniforms.uSpectral.value=spectralEnabled?1:0;}
+
 
   // Surface ripples for bobber / fish / floating salvage: vec4(worldX, worldZ, radius/strength, age01)
   const RIPPLE_COUNT = 8;
@@ -163,6 +171,7 @@ export function createOceanSystem() {
     uChop: { value: 0.75 },
     uBig: { value: 0.55 },
     uW: { value: uW },
+    uSpectral:{value:0},uSpecA:{value:spectralTextures[0]},uSpecB:{value:spectralTextures[1]},uSpecOffset:{value:spectralOffset},
     uPhase: { value: uPhase },
     uOff: { value: new THREE.Vector2() }, // Snapped grid origin in local world space
     uOrigin: { value: new THREE.Vector2() }, // Floating-origin world accumulator for texture/noise continuity
@@ -199,6 +208,14 @@ uniform float uAmp, uChop, uBig;
 uniform vec4 uW[${WAVE_COUNT}];
 uniform float uPhase[${WAVE_COUNT}];
 uniform vec2 uRot, uOff, uFocus;
+uniform float uSpectral;
+uniform sampler2D uSpecA,uSpecB;
+uniform vec4 uSpecOffset;
+vec4 spectralSample(sampler2D tex,vec2 p,float L){
+  vec2 q=fract(p/L)*64.0, i=floor(q),f=fract(q);
+  vec2 a=(mod(i,64.0)+0.5)/64.0,b=(mod(i+vec2(1.0,0.0),64.0)+0.5)/64.0,c=(mod(i+vec2(0.0,1.0),64.0)+0.5)/64.0,d=(mod(i+1.0,64.0)+0.5)/64.0;
+  return mix(mix(texture2D(tex,a),texture2D(tex,b),f.x),mix(texture2D(tex,c),texture2D(tex,d),f.x),f.y);
+}
 uniform vec4 uBoat, uBoatHull;
 
 varying vec3 vN;
@@ -221,7 +238,7 @@ void main() {
   float trailJ = 0.0;
   float dist = length(p.xz - uFocus);
 
-  for (int i = 0; i < ${WAVE_COUNT}; i++) {
+  if(uSpectral<0.5){for (int i = 0; i < ${WAVE_COUNT}; i++) {
     vec4 w = uW[i];
     vec2 d = vec2(uRot.x * w.x - uRot.y * w.y, uRot.y * w.x + uRot.x * w.y);
     float L = 6.2831853 / w.z;
@@ -238,6 +255,11 @@ void main() {
     trailJ += uChop * ka * sin(f + 0.65);
   }
 
+  }else{
+    vec4 a=spectralSample(uSpecA,p.xz+uSpecOffset.xy,240.0),b=spectralSample(uSpecB,p.xz+uSpecOffset.zw,960.0);
+    vec4 f=a+b;o.y=f.x;tx.y=f.z;tz.y=f.w;
+    J=length(f.zw)*0.85;trailJ=J*0.8;
+  }
   vec3 wp = p + o;
 
   // Hull displacement pocket: smoothly depress ocean vertices inside the hull planform
@@ -561,6 +583,8 @@ void main() {
       uPhase[i] = w.phase;
     }
 
+    spectralTime+=dtWave;
+    if(spectralEnabled){bands[0].update(spectralTime,amp);bands[1].update(spectralTime,big);for(const t of spectralTextures)t.needsUpdate=true;}
     // Near-field foam parcels persist after formation and follow local flow.
     if(quality!=="low"){
       for(const fp of uniforms.uFoamPatches.value){if(fp.w<=0)continue;const f=sampleWaveField(fp.x,fp.y,foamSample,1);fp.x+=(f.vx*0.45+uniforms.uWind.value.x*0.15)*dtWave;fp.y+=(f.vz*0.45+uniforms.uWind.value.y*0.15)*dtWave;fp.z+=dtWave*0.28;fp.w=Math.max(0,fp.w-dtWave*0.14);}
@@ -580,6 +604,7 @@ void main() {
   function rebaseOrigin(dx, dz) {
     uniforms.uOrigin.value.x += dx;
     uniforms.uOrigin.value.y += dz;
+    const mod=(v,L)=>((v%L)+L)%L;spectralOffset.set(mod(spectralOffset.x+dx,240),mod(spectralOffset.y+dz,240),mod(spectralOffset.z+dx,960),mod(spectralOffset.w+dz,960));
     uniforms.uFocus.value.x-=dx;uniforms.uFocus.value.y-=dz;
     uniforms.uOff.value.x-=dx;uniforms.uOff.value.y-=dz;
     for(const fp of uniforms.uFoamPatches.value){fp.x-=dx;fp.y-=dz;}
@@ -609,6 +634,14 @@ void main() {
   const _out = { h: 0, nx: 0, ny: 1, nz: 0, vx: 0, vy: 0, vz: 0 };
 
   function sampleWaveField(x, z, out = _out, iterations = 3) {
+    if(spectralEnabled){
+      bands[0].sample(x+spectralOffset.x,z+spectralOffset.y,spectralA);
+      bands[1].sample(x+spectralOffset.z,z+spectralOffset.w,spectralB);
+      const gx=spectralA[2]+spectralB[2],gz=spectralA[3]+spectralB[3],l=Math.hypot(gx,1,gz);
+      out.h=spectralA[0]+spectralB[0];out.vy=spectralA[1]+spectralB[1];out.nx=-gx/l;out.ny=1/l;out.nz=-gz/l;
+      // Approximate orbital flow from local gradients; height and vertical velocity are FFT-derived.
+      out.vx=-gx*4;out.vz=-gz*4;out.compression=Math.hypot(gx,gz)*0.85;return out;
+    }
     const ch = uniforms.uChop.value;
     const fx = uniforms.uFocus.value.x;
     const fz = uniforms.uFocus.value.y;
@@ -689,5 +722,6 @@ void main() {
     getWaveHeight,
     limitChop,
     setQuality,
+    setWaveModel,
   };
 }
