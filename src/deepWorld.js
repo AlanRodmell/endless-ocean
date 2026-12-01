@@ -5,3 +5,19 @@ export function noise(x,z,seed){const i=Math.floor(x),j=Math.floor(z);let u=x-i,
 export function floorHeight(x,z,seed=42){const n=noise(x/900,z/900,seed),r=noise(x/240,z/240,seed+1),d=noise(x/55,z/55,seed+2);const trench=Math.pow(1-Math.abs(2*noise(x/1600,z/1600,seed+3)-1),12);const shelf=Math.exp(-(x*x+z*z)/180000);return -Math.max(45,180+1100*n*n+180*r+55*d+1800*trench-1000*shelf);}
 export function zone(depth){return depth<200?'Sunlight':depth<1000?'Twilight':depth<4000?'Midnight':depth<6000?'Abyssal':'Hadal';}
 export function discovery(cx,cz,seed=42){if(hash(cx,cz,seed+8)>.48)return null;const x=(cx+.2+.6*hash(cx,cz,seed+9))*256,z=(cz+.2+.6*hash(cx,cz,seed+10))*256;return {id:cx+':'+cz,x,z,y:floorHeight(x,z,seed)+3,type:['Mineral spires','Cold seep','Bioluminescent colony'][Math.floor(hash(cx,cz,seed+11)*3)]};}
+
+export function habitat(x,z,seed=42){
+ const depth=-floorHeight(x,z,seed),wet=noise(x/350,z/350,seed+18),heat=noise(x/600,z/600,seed+19);
+ if(depth<90)return wet>.45?'Kelp forest':'Rocky shelf';
+ if(depth<250)return 'Continental slope';
+ if(depth>1300&&heat>.62)return 'Hydrothermal field';
+ if(depth>1800)return 'Deep trench';
+ return wet>.55?'Rocky ridge':'Sediment plain';
+}
+export function habitatObjects(cx,cz,seed=42){
+ const result=[];
+ for(let i=0;i<24;i++){const x=(cx+hash(cx*31+i,cz,seed+20))*256,z=(cz+hash(cx,cz*31+i,seed+21))*256,h=habitat(x,z,seed),v=hash(cx*31+i,cz,seed+22);
+ const type=h==='Kelp forest'?'kelp':h==='Hydrothermal field'?'vent':h==='Deep trench'?'glow':v>.75?'rock':null;
+ if(type)result.push({x,z,y:floorHeight(x,z,seed),type,scale:.6+v*1.8});
+ }return result;
+}
