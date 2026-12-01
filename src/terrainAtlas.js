@@ -45,9 +45,10 @@ export function atlas(seed,res=1024,originX=-128,originZ=-128,mode='mixed'){
  }
  for(const k in ctx)ctx[k].putImageData(pixels[k],0,0);
  const formations=planFormations(seed,originX,originZ,mode);
+ const coral=planCoral(seed,originX,originZ,mode,formations);
  const objects=planObjects(seed,originX,originZ,mode).filter(o=>!formations.some(f=>Math.hypot(o.x-f.x,o.z-f.z)<f.size*.34));
- const overlay=canvas(),oc=overlay.getContext('2d');oc.drawImage(layers.colour,0,0);for(const o of objects){oc.fillStyle=o.type==='rock'?'#514c48':o.type==='kelp'?'#587c31':'#bfb197';oc.beginPath();oc.arc((o.x-originX)/SIZE*(res-1),(o.z-originZ)/SIZE*(res-1),Math.max(1,o.size/SIZE*res),0,Math.PI*2);oc.fill();}for(const f of formations){oc.save();oc.translate((f.x-originX)/SIZE*(res-1),(f.z-originZ)/SIZE*(res-1));oc.rotate(-f.angle);oc.fillStyle='#9b6745';oc.strokeStyle='#f3d5b1';oc.lineWidth=2;oc.fillRect(-f.size*.5/SIZE*res,-f.size*.24/SIZE*res,f.size/SIZE*res,f.size*.48/SIZE*res);oc.strokeRect(-f.size*.5/SIZE*res,-f.size*.24/SIZE*res,f.size/SIZE*res,f.size*.48/SIZE*res);oc.restore();}layers.objects=overlay;
- return {layers,field,res,originX,originZ,seed,objects,formations,mode};
+ const overlay=canvas(),oc=overlay.getContext('2d');oc.drawImage(layers.colour,0,0);for(const o of objects){oc.fillStyle=o.type==='rock'?'#514c48':o.type==='kelp'?'#587c31':'#bfb197';oc.beginPath();oc.arc((o.x-originX)/SIZE*(res-1),(o.z-originZ)/SIZE*(res-1),Math.max(1,o.size/SIZE*res),0,Math.PI*2);oc.fill();}for(const f of formations){oc.save();oc.translate((f.x-originX)/SIZE*(res-1),(f.z-originZ)/SIZE*(res-1));oc.rotate(-f.angle);oc.fillStyle='#9b6745';oc.strokeStyle='#f3d5b1';oc.lineWidth=2;oc.fillRect(-f.size*.5/SIZE*res,-f.size*.24/SIZE*res,f.size/SIZE*res,f.size*.48/SIZE*res);oc.strokeRect(-f.size*.5/SIZE*res,-f.size*.24/SIZE*res,f.size/SIZE*res,f.size*.48/SIZE*res);oc.restore();}for(const p of coral){oc.fillStyle='#ce8e7c';oc.beginPath();oc.arc((p.x-originX)/SIZE*(res-1),(p.z-originZ)/SIZE*(res-1),Math.max(1,p.size/SIZE*res),0,Math.PI*2);oc.fill();}layers.objects=overlay;
+ return {layers,field,res,originX,originZ,seed,objects,formations,coral,mode};
 }
 // Bake one map at a time to bound memory at high resolutions.
 const materials=[['Ground061','Ground095A','Ground054','Ground029'],['Ground009','Ground083','Ground106'],['Ground014','Ground079S','Ground049C']];
@@ -99,4 +100,15 @@ export function planFormations(seed,originX=-128,originZ=-128,mode='mixed'){
  out.push({x,z,size:12+hash(gx,gz,seed+184)*14,angle,id:ids[Math.floor(hash(gx,gz,seed+185)*ids.length)]});
  }
  return out.slice(0,12);
+}
+
+export function planCoral(seed,originX,originZ,mode,formations){
+ if(!['mixed','shelf','boulder field'].includes(mode))return [];
+ const out=[],ids=['acropora-cervicornis','acropora-palifera','acropora-prolifera','acropora-robusta'];
+ for(let j=0;j<16;j++)for(let i=0;i<16;i++){
+ const gx=Math.floor(originX/16)+i,gz=Math.floor(originZ/16)+j,x=originX+(i+hash(gx,gz,seed+201))*16,z=originZ+(j+hash(gx,gz,seed+202))*16;
+ const s=terrainSample(x,z,seed,mode);if(s.rock<.4||hash(gx,gz,seed+203)>.22||formations.some(f=>Math.hypot(x-f.x,z-f.z)<f.size*.5))continue;
+ const id=ids[Math.floor(hash(gx,gz,seed+204)*ids.length)];
+ for(let n=0;n<3;n++){const angle=hash(gx+n*19,gz,seed+205)*6.283,r=1.8*hash(gx,gz+n*19,seed+206),px=x+Math.cos(angle)*r,pz=z+Math.sin(angle)*r;if(px<originX||px>=originX+SIZE||pz<originZ||pz>=originZ+SIZE)continue;out.push({x:px,z:pz,id,angle,size:.3+.65*hash(gx+n,gz,seed+207)});}
+ }return out.slice(0,48);
 }
