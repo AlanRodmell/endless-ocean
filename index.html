@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <title>Endless Ocean — Hybrid Seas v0.11.1</title>
+    <title>Endless Ocean — Hybrid Seas v0.11.2</title>
     <style>
       :root {
         box-sizing: border-box;
@@ -212,7 +212,7 @@
 
     <div id="ui">
       <div class="panel-header">
-        <span class="title">Endless Ocean <small>v0.11.1</small></span>
+        <span class="title">Endless Ocean <small>v0.11.2</small></span>
         <div class="header-actions">
           <button id="audioBtn" title="Toggle ocean audio">
             Audio: Off
@@ -250,46 +250,6 @@
         </div>
 
         <div class="section">
-          <div class="section-title">Vessel Systems</div>
-          <div class="btn-row">
-            <button id="presetDamaged" class="active">Damaged</button>
-            <button id="presetPatched">Patched</button>
-            <button id="presetRepaired">Repaired</button>
-          </div>
-          <label>
-            Engine
-            <select id="sysEngine">
-              <option value="dead" selected>Dead (Adrift)</option>
-              <option value="sputter">Sputtering</option>
-              <option value="repaired">Repaired</option>
-            </select>
-          </label>
-          <label>
-            Bilge / Hull
-            <select id="sysBilge">
-              <option value="flooded" selected>Listing</option>
-              <option value="patched">Patched</option>
-              <option value="repaired">Level</option>
-            </select>
-          </label>
-          <label>
-            Deck Lights
-            <select id="sysLights">
-              <option value="flicker" selected>Flickering</option>
-              <option value="warm">Steady Warm</option>
-              <option value="full">Full + Searchlight</option>
-            </select>
-          </label>
-          <label>
-            Radar
-            <select id="sysRadar">
-              <option value="broken" selected>Broken</option>
-              <option value="working">Spinning</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="section">
           <div class="section-title">Sea &amp; Atmosphere</div>
           <label>Storm lightning <input id="lightning" type="checkbox" checked /></label>
           <label>Vessel reflections <input id="sceneReflections" type="checkbox" checked title="Local scene reflections; disabled on low graphics"/></label>
@@ -299,7 +259,7 @@
           <label>Wave model <select id="waveModel"><option value="gerstner">Standard</option><option value="hybrid" selected>Hybrid (recommended)</option></select></label>
           <label>Wind direction <input id="windHeading" type="range" min="0" max="360" step="5" value="30" title="Wind and spray direction; wave headings remain independent"/></label>
           <input id="calibration" type="checkbox" hidden/>
-          <label>Sea preset <select id="seaPreset"><option value="">Custom</option><option value="calm">Calm</option><option value="moderate">Moderate</option><option value="rough">Rough</option><option value="storm">Severe storm</option></select></label>
+          <label>Sea preset <select id="seaPreset"><option value="">Custom</option><option value="calm">Calm</option><option value="moderate" selected>Moderate</option><option value="rough">Rough</option><option value="storm">Severe storm</option></select></label>
           <label
             >Time of day
             <input
@@ -342,7 +302,7 @@
               min="0"
               max="1"
               step="0.05"
-              value="0.75"
+              value="0.8"
           /></label>
           <label
             >Swell Hs (m)

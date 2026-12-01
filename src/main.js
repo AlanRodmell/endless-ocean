@@ -184,7 +184,7 @@ const WEATHER = {
 };
 
 let baseAmp = 1.6;
-let baseChop = 0.75;
+let baseChop = 0.8;
 let baseBig = 1.8;
 let vari = 0.5;
 let windSpeed = 1.0;
@@ -227,60 +227,6 @@ $("camSea").onclick = () => setCameraPreset("sea");
 $("fov").oninput = (e) => {
   camera.fov = +e.target.value;
   camera.updateProjectionMatrix();
-};
-
-function syncSystemSelects() {
-  $("sysEngine").value = boat.systems.engine;
-  $("sysBilge").value = boat.systems.bilge;
-  $("sysLights").value = boat.systems.lights;
-  $("sysRadar").value = boat.systems.radar;
-  boat.applySystemsVisuals();
-}
-
-function setVesselPreset(name) {
-  $("presetDamaged").classList.toggle("active", name === "damaged");
-  $("presetPatched").classList.toggle("active", name === "patched");
-  $("presetRepaired").classList.toggle("active", name === "repaired");
-  if (name === "damaged") {
-    boat.systems.engine = "dead";
-    boat.systems.bilge = "flooded";
-    boat.systems.lights = "flicker";
-    boat.systems.radar = "broken";
-    waypoint = null;
-  } else if (name === "patched") {
-    boat.systems.engine = "sputter";
-    boat.systems.bilge = "patched";
-    boat.systems.lights = "warm";
-    boat.systems.radar = "broken";
-  } else {
-    boat.systems.engine = "repaired";
-    boat.systems.bilge = "repaired";
-    boat.systems.lights = "full";
-    boat.systems.radar = "working";
-  }
-  syncSystemSelects();
-}
-
-$("presetDamaged").onclick = () => setVesselPreset("damaged");
-$("presetPatched").onclick = () => setVesselPreset("patched");
-$("presetRepaired").onclick = () => setVesselPreset("repaired");
-
-$("sysEngine").onchange = (e) => {
-  boat.systems.engine = e.target.value;
-  if (boat.systems.engine === "dead") waypoint = null;
-  boat.applySystemsVisuals();
-};
-$("sysBilge").onchange = (e) => {
-  boat.systems.bilge = e.target.value;
-  boat.applySystemsVisuals();
-};
-$("sysLights").onchange = (e) => {
-  boat.systems.lights = e.target.value;
-  boat.applySystemsVisuals();
-};
-$("sysRadar").onchange = (e) => {
-  boat.systems.radar = e.target.value;
-  boat.applySystemsVisuals();
 };
 
 $("amp").oninput = (e) => (baseAmp = +e.target.value);
@@ -496,12 +442,7 @@ function frame(now) {
   diagnosticClock+=dt;if(diagnosticClock>=2){diagnosticClock=0;measuredSea=ocean.measureSea(calibration?calX:boat.state.x,calibration?calZ:boat.state.z);largestRange=Math.max(largestRange,measuredSea.range);}
   if (cnt % 6 === 0) {
     const kts = Math.hypot(boat.state.vx, boat.state.vz) * 1.944;
-    const modeTag =
-      boat.systems.engine === "dead"
-        ? "ADRIFT"
-        : boat.systems.engine === "sputter"
-          ? "LIMP"
-          : "UNDERWAY";
+    const modeTag = Math.abs(boat.state.throttle)>0.08?"UNDERWAY":"ADRIFT";
     $("bt").textContent =
       `${modeTag} · ${kts.toFixed(1)} kn · pitch ${(boat.state.pitch * 57.3).toFixed(1)}° · roll ${(boat.state.roll * 57.3).toFixed(1)}°${boat.state.deckWash>0.12?" · deck awash":""}`;
     const wx = Math.round(boat.state.worldX + boat.state.x);

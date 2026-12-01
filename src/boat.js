@@ -107,13 +107,8 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
   const _stackWorld = new THREE.Vector3();
   const _lampWorld = new THREE.Vector3();
 
-  // ---- Vessel Systems State (starts damaged & adrift) ----
-  const systems = {
-    engine: "dead", // 'dead' | 'sputter' | 'repaired'
-    bilge: "flooded", // 'flooded' | 'patched' | 'repaired'
-    lights: "flicker", // 'flicker' | 'warm' | 'full'
-    radar: "broken", // 'broken' | 'working'
-  };
+  // Permanently operational vessel; condition switching removed.
+  const systems = Object.freeze({engine:"repaired",bilge:"repaired",lights:"full",radar:"working"});
 
   function applySystemsVisuals() {
     hullPatchGroup.visible = systems.bilge === "patched";

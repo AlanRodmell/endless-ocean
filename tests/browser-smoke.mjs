@@ -12,6 +12,7 @@ let browser;try{
  await page.route('https://unpkg.com/three@0.170.0/build/three.module.js',route=>route.fulfill({path:resolve(root,'node_modules/three/build/three.module.js'),contentType:'text/javascript'}));
  await page.goto('http://127.0.0.1:'+server.address().port,{waitUntil:'load'});
  await page.waitForFunction(()=>document.querySelector('#fps').textContent.includes('fps'),{},{timeout:90000});
+ if(await page.locator('#seaPreset').inputValue()!=='moderate')throw Error('Moderate must be the initial sea preset');if(await page.locator('#presetDamaged').count())throw Error('Obsolete vessel controls present');
  await page.selectOption('#quality','medium');await page.selectOption('#seaPreset','storm');
  await page.waitForTimeout(1800);await page.screenshot({path:'water-storm.png'});
  await page.click('#openWorkshop');await page.selectOption('#labMode','single');await page.waitForTimeout(1500);await page.screenshot({path:'water-workshop.png'});
