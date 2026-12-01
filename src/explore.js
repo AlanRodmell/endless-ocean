@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {createOceanSystem} from './ocean.js';
 import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js?v=0.2.4';
-const VERSION='0.2.6';
+const VERSION='0.2.7';
 const $=id=>document.getElementById(id),canvas=$('c');
 $('version').textContent=' / v'+VERSION;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,stencil:true});
@@ -81,7 +81,7 @@ rockMat.onBeforeCompile=shader=>{
  vec3 sand=vec3(.32,.27,.19)*(1.+.16*mottling);
  vec3 stone=vec3(.16,.19,.17)*(1.+.22*strata+.12*mottling);
  diffuseColor.rgb=mix(diffuseColor.rgb,mix(sand,stone,smoothstep(.12,.55,slope)),.72);
- `).replace('#include <opaque_fragment>',`float a=sin(deepPosition.x*.38+sin(deepPosition.z*.31+deepTime*.7)*2.0+deepTime*.4);float b=sin(deepPosition.z*.45+sin(deepPosition.x*.29-deepTime*.5)*2.0);float caustic=pow(max(0.0,1.0-abs(a+b)),9.0)*exp(min(0.0,deepPosition.y)/32.0);outgoingLight+=vec3(.15,.36,.38)*caustic;\n#include <opaque_fragment>`);
+ `).replace('#include <opaque_fragment>',`float a=sin(deepPosition.x*.38+sin(deepPosition.z*.31+deepTime*.7)*2.0+deepTime*.4);float b=sin(deepPosition.z*.45+sin(deepPosition.x*.29-deepTime*.5)*2.0);float c2=sin(deepPosition.x*.72-deepPosition.z*.41+deepTime*.31+sin(deepPosition.z*.55));float caustic=(pow(max(0.0,1.0-abs(a+b)),12.0)*.65+pow(max(0.0,1.0-abs(b+c2)),15.0)*.35)*exp(min(0.0,deepPosition.y)/32.0);outgoingLight+=vec3(.15,.36,.38)*caustic;\n#include <opaque_fragment>`);
 };
 
 const featureGeo=new THREE.ConeGeometry(1,7,6),featureMat=new THREE.MeshStandardMaterial({color:0x2b797e,emissive:0x0b4848,emissiveIntensity:.7});
@@ -94,11 +94,34 @@ const habitatAssets={
  glow:[new THREE.IcosahedronGeometry(.8,1),new THREE.MeshStandardMaterial({color:0x267c85,emissive:0x1bc9bf,emissiveIntensity:1.5})],
  rock:[weatheredRock(),new THREE.MeshStandardMaterial({color:0x646961,roughness:1,bumpMap:sedimentTexture,bumpScale:.12})]
 };
+// Bend each blade in world-space currents, with the holdfast fixed.
+const kelpTime={value:0};
+habitatAssets.kelp[1].onBeforeCompile=shader=>{
+ shader.uniforms.kelpTime=kelpTime;
+ shader.vertexShader='uniform float kelpTime;\n'+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+ float h=clamp((position.y+2.5)/5.,0.,1.);
+ vec3 anchor=vec3(0.);
+ #ifdef USE_INSTANCING
+ anchor=instanceMatrix[3].xyz;
+ #endif
+ float phase=kelpTime*.65+anchor.x*.12+anchor.z*.09;
+ transformed.x+=h*h*(.38*sin(phase)+.12*sin(phase*2.3+position.y));
+ transformed.z+=h*h*.25*cos(phase*.8+position.y*.3);
+ `);
+};
+const gravelGeo=new THREE.IcosahedronGeometry(1,1),gravelMat=new THREE.MeshStandardMaterial({color:0x77776b,roughness:.95});
+function addGravel(group,i,j){
+ if(Math.hypot((i+.5)*size,(j+.5)*size)>420)return;
+ const mesh=new THREE.InstancedMesh(gravelGeo,gravelMat,220),obj=new THREE.Object3D(),color=new THREE.Color();
+ for(let k=0;k<220;k++){const x=(i+hash(i*223+k,j,seed+70))*size,z=(j+hash(i,j*223+k,seed+71))*size,s=.07+.48*Math.pow(hash(k,i+j,seed+72),2);
+ obj.position.set(x,floorHeight(x,z,seed)+s*.15,z);obj.scale.set(s,s*.48,s*.8);obj.rotation.set(k*.7,k*2.4,k*.13);obj.updateMatrix();mesh.setMatrixAt(k,obj.matrix);color.setHSL(.09,.12,.28+.25*hash(k,j,seed+73));mesh.setColorAt(k,color);}
+ group.add(mesh);
+}
 function populateHabitat(key,i,j){
  const objects=habitatObjects(i,j,seed),group=new THREE.Group();
  for(const type of Object.keys(habitatAssets)){const items=objects.filter(o=>o.type===type);if(!items.length)continue;const [geo,mat]=habitatAssets[type],mesh=new THREE.InstancedMesh(geo,mat,items.length),obj=new THREE.Object3D();
  items.forEach((o,k)=>{obj.position.set(o.x,o.y+(type==='kelp'||type==='vent'?2.5*o.scale:.5),o.z);obj.scale.setScalar(o.scale);obj.rotation.set(0,k*2.4,type==='kelp'?.12:0);obj.updateMatrix();mesh.setMatrixAt(k,obj.matrix);});group.add(mesh);}
- scene.add(group);habitatMeshes.set(key,group);
+ addGravel(group,i,j);scene.add(group);habitatMeshes.set(key,group);
 }
 
 function stream(){const cx=Math.floor(pos.x/size),cz=Math.floor(pos.z/size);for(let i=cx-2;i<=cx+2;i++)for(let j=cz-2;j<=cz+2;j++){const key=i+':'+j;if(terrain.has(key))continue;
@@ -171,6 +194,6 @@ ocean.updateWaves(dt,pos.x,pos.z);const surface=ocean.getWaveHeight(pos.x,pos.z)
 vessel.position.set(12,ocean.getWaveHeight(12,0),0);stream();camera.position.copy(pos);camera.position.y+=Math.sin(clock*1.5)*.025;look.copy(camera.position).add(forward);camera.lookAt(look);rig.position.y=Math.sin(clock*2.4)*.018;rig.rotation.z=Math.sin(clock*1.2)*.018;dust.position.set(Math.floor(pos.x/12)*12,Math.floor(pos.y/12)*12,Math.floor(pos.z/12)*12);
 const depth=Math.max(0,surface-pos.y),cameraDepth=Math.max(0,ocean.getWaveHeight(camera.position.x,camera.position.z)-camera.position.y),under=cameraDepth>.1;
 ocean.dome.visible=!under;scene.fog=under?fog:null;waterColor.setRGB(.012*Math.exp(-cameraDepth/18),.115*Math.exp(-cameraDepth/65)+.001,.19*Math.exp(-cameraDepth/110)+.003);scene.background=under?waterColor:null;fog.color.copy(waterColor);fog.density=.018+Math.min(.032,cameraDepth/12000);ambient.intensity=under?1.3*Math.exp(-cameraDepth/100)+.035:1.4;sun.intensity=under?2*Math.exp(-cameraDepth/65):2;rig.visible=under;dust.visible=under;lamp.visible=under&&lights;lamp.position.copy(pos).addScaledVector(right,.35).addScaledVector(forward,.35);lamp.target.position.copy(pos).addScaledVector(forward,30);
-beam.visible=under&&lights;beam.position.copy(lamp.position).addScaledVector(forward,9);beam.quaternion.setFromUnitVectors(beamAxis,forward);beamMaterial.uniforms.strength.value=.10+Math.min(.09,cameraDepth*.0003);causticTime.value=clock;atmosphere(dt,clock,under,depth);instruments(dt,depth);
+beam.visible=under&&lights;beam.position.copy(lamp.position).addScaledVector(forward,9);beam.quaternion.setFromUnitVectors(beamAxis,forward);beamMaterial.uniforms.strength.value=.10+Math.min(.09,cameraDepth*.0003);kelpTime.value=clock;causticTime.value=clock;atmosphere(dt,clock,under,depth);instruments(dt,depth);
 $('readout').textContent=Math.round(depth)+' m · '+zone(depth)+' · clearance '+Math.round(pos.y-bottom)+' m · heading '+Math.round((yaw*180/Math.PI%360+360)%360)+'° · '+found.size+' discoveries · '+habitat(pos.x,pos.z,seed);renderer.render(scene,camera);}
 requestAnimationFrame(frame);
