@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <title>Endless Ocean — Hybrid Seas v0.9.8</title>
+    <title>Endless Ocean — Hybrid Seas v0.9.9</title>
     <style>
       :root {
         box-sizing: border-box;
@@ -180,6 +180,23 @@
       }
       .immersive #ui,.immersive #hud {display:none;} #restoreUi {position:fixed;top:12px;right:12px;z-index:30;} #restoreUi[hidden]{display:none;} canvas{touch-action:none;}
       @media(max-width:600px){#ui{width:min(276px,calc(100vw - 24px));max-height:60vh;}#hud{font-size:10px;pointer-events:none;}button,select{min-height:30px;}} .title small{font-size:9px;color:var(--muted);}
+      [hidden]{display:none!important}
+      #openWorkshop{width:100%;padding:9px;margin:7px 0;color:#b7efff;border-color:#5cd6ff77;font-weight:650;}
+      #workshop{position:fixed;inset:0;z-index:7;pointer-events:none;display:grid;grid-template-columns:minmax(260px,330px) 1fr;grid-template-rows:auto 1fr auto;gap:12px;padding:12px; }
+      #workshop header,#workshop aside,#workshop footer{pointer-events:auto;background:var(--panel);border:1px solid var(--panel-border);border-radius:12px;backdrop-filter:blur(12px);padding:14px;}
+      #workshop header{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:12px;}
+      #workshop h1{font-size:20px;margin:0;}#workshop h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:14px 0 8px;}
+      #workshop aside{grid-column:1;overflow:auto;align-self:start;max-height:100%;font-size:13px;min-height:0;}
+      #workshop label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0;}
+      #workshop input[type=range]{width:120px;accent-color:var(--accent);}
+      #workshop select{max-width:150px;}#workshop button{min-height:34px;}
+      #workshop footer{grid-column:1/-1;display:flex;gap:20px;flex-wrap:wrap;font-size:12px;}
+      #workshop footer strong{display:block;font-size:23px;font-variant-numeric:tabular-nums;}
+      #workshop .note{font-size:11px;color:var(--muted);line-height:1.5;}
+      .workshop-active #ui,.workshop-active #hud,.workshop-active #restoreUi{display:none!important;}
+      #workshop .viewbar{display:flex;gap:5px;flex-wrap:wrap;}
+      #workshop .viewbar button{flex:1;}
+      @media(max-width:650px){#workshop{grid-template-columns:1fr;grid-template-rows:auto 1fr auto;gap:6px;padding:6px;}#workshop aside{align-self:end;max-height:44dvh;}#workshop header,#workshop aside,#workshop footer{padding:9px;}#workshop footer{gap:10px;}#workshop footer strong{font-size:17px;}#workshop h1{font-size:16px;}}
     </style>
     <script type="importmap">
       {
@@ -195,7 +212,7 @@
 
     <div id="ui">
       <div class="panel-header">
-        <span class="title">Endless Ocean <small>v0.9.8</small></span>
+        <span class="title">Endless Ocean <small>v0.9.9</small></span>
         <div class="header-actions">
           <button id="audioBtn" title="Toggle ocean audio">
             Audio: Off
@@ -205,6 +222,7 @@
       </div>
 
       <div class="panel-body">
+        <button id="openWorkshop">Ocean Workshop ↗</button>
         <div id="hint">
           Drag to look · Scroll to zoom · H hides interface · WASD steers a working vessel.
         </div>
@@ -272,13 +290,11 @@
         </div>
 
         <div class="section">
-          <div class="section-title">Sea &amp; Atmosphere · Workshop</div>
+          <div class="section-title">Sea &amp; Atmosphere</div>
           <label>Storm lightning <input id="lightning" type="checkbox" checked /></label>
           <label>Wave model <select id="waveModel"><option value="gerstner">Standard</option><option value="hybrid" selected>Hybrid (recommended)</option></select></label>
           <label>Wind direction <input id="windHeading" type="range" min="0" max="360" step="5" value="30" title="Wind and spray direction; wave headings remain independent"/></label>
-          <label>Calibration view <input id="calibration" type="checkbox"/></label>
-          <button id="resetCalibration">Reset wave phases</button>
-          <small>Fixed camera, direct wave heights (weather amplification off), 1 m gauge ticks / orange 5 m marks.</small>
+          <input id="calibration" type="checkbox" hidden/>
           <label>Sea preset <select id="seaPreset"><option value="">Custom</option><option value="calm">Calm</option><option value="moderate">Moderate</option><option value="rough">Rough</option><option value="storm">Severe storm</option></select></label>
           <label
             >Time of day
@@ -358,6 +374,11 @@
       </div>
     </div>
 
+    <section id="workshop" hidden aria-label="Ocean Workshop">
+      <header><div><h1>Ocean Workshop</h1><div class="note">Controlled sea-state calibration · Hybrid Seas</div></div><button id="closeWorkshop">Return to ocean</button></header>
+      <aside><h2>Wave calibration</h2><div id="workshopWaveControls"></div><p class="note">Direct significant wave height inputs in metres. Weather amplification is disabled in the workshop.</p><h2>View</h2><div class="viewbar"><button data-workshop-view="overview" class="active">Overview</button><button data-workshop-view="side">Side</button><button data-workshop-view="water">Waterline</button></div><label>Show metre gauge <input type="checkbox" id="workshopGauge" checked/></label><label>Pause wave motion <input type="checkbox" id="workshopPause"/></label><button id="resetCalibration">Reset wave phases</button><h2>Atmosphere</h2><div id="workshopAtmosphere"></div><p class="note">White ticks: 1 m. Orange ticks: 5 m. Green: mean water level. Reset repeats the same starting wave phases. Changes to controls carry back to the ocean.</p></aside>
+      <footer aria-live="off"><div><span class="note">Configured Hs</span><strong id="workshopTarget">—</strong></div><div><span class="note">Sampled Hs</span><strong id="workshopHs">—</strong></div><div><span class="note">Surface range</span><strong id="workshopRange">—</strong></div><div><span class="note">Session max range</span><strong id="workshopMax">—</strong></div><div><span class="note">Elapsed</span><strong id="workshopTime">0 s</strong></div></footer>
+    </section>
     <button id="restoreUi" hidden>Show controls</button>
     <div id="hud">
       <div id="bt">0.0 kn · pitch 0.0° · roll 0.0°</div>

@@ -268,7 +268,22 @@ for(let y=-20;y<=20;y++){const mark=new THREE.Mesh(new THREE.BoxGeometry(y%5===0
 gauge.visible=false;scene.add(gauge);
 function resetCalibration(){calX=boat.state.x;calZ=boat.state.z;gauge.position.set(calX+12,0,calZ);ocean.resetWavePhases(calX,calZ);largestRange=0;diagnosticClock=2;}
 $("calibration").onchange=e=>{calibration=e.target.checked;gauge.visible=calibration;if(calibration){setOnDeck(false);seaAmp=baseAmp;seaSwell=baseBig;seaChop=baseChop;resetCalibration();}};
-$("resetCalibration").onclick=()=>{if(calibration)resetCalibration();};
+$("resetCalibration").onclick=()=>{if(calibration){resetCalibration();workshopTime=0;}};
+let workshopOpen=false,workshopTime=0,workshopView="overview";
+const movedControls=[];
+function moveWorkshopControls(ids,destination){for(const id of ids){const label=$(id).closest("label");const marker=document.createComment("workshop:"+id);label.before(marker);$(destination).append(label);movedControls.push([label,marker]);}}
+function setWorkshop(open){
+ if(open===workshopOpen)return;
+ workshopOpen=open;document.body.classList.toggle("workshop-active",open);$("workshop").hidden=!open;
+ if(open){document.body.classList.remove("immersive");$("restoreUi").hidden=true;moveWorkshopControls(["waveModel","seaPreset","amp","big","chop","quality"],"workshopWaveControls");moveWorkshopControls(["wx","sun","windHeading","spd","lightning"],"workshopAtmosphere");$("calibration").checked=true;$("calibration").dispatchEvent(new Event("change"));workshopTime=0;$("workshopPause").checked=false;gauge.visible=$("workshopGauge").checked; $("closeWorkshop").focus();}
+ else{for(const [label,marker] of movedControls)marker.replaceWith(label);movedControls.length=0;$("calibration").checked=false;$("calibration").dispatchEvent(new Event("change"));$("workshopPause").checked=false;$("openWorkshop").focus();}
+}
+$("openWorkshop").onclick=()=>setWorkshop(true);
+$("closeWorkshop").onclick=()=>setWorkshop(false);
+$("workshopGauge").onchange=e=>{if(workshopOpen)gauge.visible=e.target.checked;};
+document.querySelectorAll("[data-workshop-view]").forEach(b=>b.onclick=()=>{workshopView=b.dataset.workshopView;document.querySelectorAll("[data-workshop-view]").forEach(x=>x.classList.toggle("active",x===b));});
+window.addEventListener("keydown",e=>{if(e.key==="Escape"&&workshopOpen)setWorkshop(false);});
+
 let diagnosticClock=0,measuredSea={hs:0,range:0},largestRange=0;
 let seaAmp=baseAmp*WEATHER.cloudy[3],seaSwell=baseBig+WEATHER.cloudy[5],seaChop=baseChop;
 
@@ -351,6 +366,7 @@ function frame(now) {
   if (Math.hypot(boat.state.x, boat.state.z) > 400) {
     const rx = boat.state.x;
     const rz = boat.state.z;
+    if(calibration){calX-=rx;calZ-=rz;gauge.position.x-=rx;gauge.position.z-=rz;}
     boat.rebaseOrigin(rx, rz);
     ocean.rebaseOrigin(rx, rz);
     camTarget.x -= rx;
@@ -362,13 +378,15 @@ function frame(now) {
     }
   }
 
-  ocean.updateWaves(dt, calibration?calX:boat.state.x, calibration?calZ:boat.state.z);
+  const waveDt=workshopOpen&&$("workshopPause").checked?0:dt;
+  if(workshopOpen)workshopTime+=waveDt;
+  ocean.updateWaves(waveDt, calibration?calX:boat.state.x, calibration?calZ:boat.state.z);
 
   const fwdKey = keys.KeyW || keys.ArrowUp ? 1 : 0;
   const revKey = keys.KeyS || keys.ArrowDown ? 1 : 0;
   const leftKey = keys.KeyA || keys.ArrowLeft ? 1 : 0;
   const rightKey = keys.KeyD || keys.ArrowRight ? 1 : 0;
-  boat.step(dt,{throttle:fwdKey-revKey*0.55,steer:leftKey-rightKey,manual:!!(fwdKey||revKey||leftKey||rightKey),waypoint:null,towTarget:null},dayFactor,windSpeed*(1+wxNow[2]*0.8));
+  if(!(workshopOpen&&$("workshopPause").checked))boat.step(dt,{throttle:fwdKey-revKey*0.55,steer:leftKey-rightKey,manual:!!(fwdKey||revKey||leftKey||rightKey),waypoint:null,towTarget:null},dayFactor,windSpeed*(1+wxNow[2]*0.8));
   if(onDeck){
     boat.root.updateMatrixWorld(true);
     deckPos.set(0,DECK_BOUNDS.floorY+1.65,9.3);
@@ -389,7 +407,7 @@ function frame(now) {
     const x=camTarget.x+dist*Math.cos(pitch)*Math.sin(yaw),z=camTarget.z+dist*Math.cos(pitch)*Math.cos(yaw);
     camera.position.set(x,Math.max(ocean.getWaveHeight(x,z)+(camPreset==="water"?0.45:1.8),camTarget.y+dist*Math.sin(pitch)),z);camera.up.set(0,1,0);camera.lookAt(camTarget);
   }
-  if(calibration){camera.position.set(calX+65,23,calZ+75);camera.up.set(0,1,0);camera.lookAt(calX,0,calZ);}
+  if(calibration){const view=workshopOpen?workshopView:"overview";const offsets=view==="side"?[80,12,0]:view==="water"?[38,2.5,25]:[65,23,75];camera.position.set(calX+offsets[0],offsets[1],calZ+offsets[2]);camera.up.set(0,1,0);camera.lookAt(calX,0,calZ);}
   ocean.dome.position.copy(camera.position);
 
   // Sync directional + hemisphere light + boat shadow camera + matched fog
@@ -447,6 +465,7 @@ function frame(now) {
       `${modeTag} · ${kts.toFixed(1)} kn · pitch ${(boat.state.pitch * 57.3).toFixed(1)}° · roll ${(boat.state.roll * 57.3).toFixed(1)}°${boat.state.deckWash>0.12?" · deck awash":""}`;
     const wx = Math.round(boat.state.worldX + boat.state.x);
     const wz = Math.round(boat.state.worldZ + boat.state.z);
+    if(workshopOpen){$("workshopTarget").textContent=Math.hypot(seaAmp,seaSwell).toFixed(1)+" m";$("workshopHs").textContent=measuredSea.hs.toFixed(1)+" m";$("workshopRange").textContent=measuredSea.range.toFixed(1)+" m";$("workshopMax").textContent=largestRange.toFixed(1)+" m";$("workshopTime").textContent=Math.floor(workshopTime)+" s";}
     $("waveStats").textContent=`Sampled Hs ${measuredSea.hs.toFixed(1)} m · surface range ${measuredSea.range.toFixed(1)} m · session max ${largestRange.toFixed(1)} m`;
     $("pos").textContent = `Estimated Hs ${Math.hypot(seaAmp,seaSwell).toFixed(1)} m · drift ${wx} m, ${wz} m`;
   }
