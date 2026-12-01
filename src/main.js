@@ -266,6 +266,7 @@ let seaAmp=baseAmp*WEATHER.cloudy[3],seaSwell=baseBig+WEATHER.cloudy[5],seaChop=
 function resize() {
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   camera.aspect = window.innerWidth / window.innerHeight;
+  boat.setSprayPixelScale(window.innerHeight*pr);
   ocean.rainUniforms.uAspect.value = camera.aspect;
   camera.updateProjectionMatrix();
 }
@@ -431,7 +432,7 @@ function frame(now) {
           ? "LIMP"
           : "UNDERWAY";
     $("bt").textContent =
-      `${modeTag} · ${kts.toFixed(1)} kn · pitch ${(boat.state.pitch * 57.3).toFixed(1)}° · roll ${(boat.state.roll * 57.3).toFixed(1)}°`;
+      `${modeTag} · ${kts.toFixed(1)} kn · pitch ${(boat.state.pitch * 57.3).toFixed(1)}° · roll ${(boat.state.roll * 57.3).toFixed(1)}°${boat.state.deckWash>0.12?" · deck awash":""}`;
     const wx = Math.round(boat.state.worldX + boat.state.x);
     const wz = Math.round(boat.state.worldZ + boat.state.z);
     $("pos").textContent = `Estimated Hs ${Math.hypot(seaAmp,seaSwell).toFixed(1)} m · drift ${wx} m, ${wz} m`;

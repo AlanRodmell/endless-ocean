@@ -49,21 +49,22 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
   scene.add(root);
 
   // ---- Bow Spray & Exhaust Smoke Particles (pool-based, zero GC) ----
-  const SPRAY_N = 420;
+  const SPRAY_N = 720;
   const sprayPos = new Float32Array(SPRAY_N * 3);
   const sprayVel = new Float32Array(SPRAY_N * 3);
   const sprayLife = new Float32Array(SPRAY_N);
   const sprayGeo = new THREE.BufferGeometry();
   sprayGeo.setAttribute("position", new THREE.BufferAttribute(sprayPos, 3));
+  const sprayAlpha=new Float32Array(SPRAY_N),spraySize=new Float32Array(SPRAY_N);
+  sprayGeo.setAttribute("aAlpha",new THREE.BufferAttribute(sprayAlpha,1));sprayGeo.setAttribute("aSize",new THREE.BufferAttribute(spraySize,1));
   const sprayPoints = new THREE.Points(
     sprayGeo,
-    new THREE.PointsMaterial({
-      map: glowTex,
-      color: 0xe6f6ff,
-      size: 0.48,
-      transparent: true,
-      opacity: 0.68,
-      depthWrite: false,
+    new THREE.ShaderMaterial({
+      uniforms:{uTint:{value:new THREE.Color(0xd9eef7)},uLight:{value:1},uPixelScale:{value:350}},
+      transparent:true,depthWrite:false,
+      vertexShader:`attribute float aAlpha,aSize;uniform float uPixelScale;varying float vAlpha;
+      void main(){vec4 mv=modelViewMatrix*vec4(position,1.0);gl_Position=projectionMatrix*mv;gl_PointSize=clamp(aSize*uPixelScale/max(1.0,-mv.z),1.0,26.0);vAlpha=aAlpha;}`,
+      fragmentShader:`uniform vec3 uTint;uniform float uLight;varying float vAlpha;void main(){float r=length(gl_PointCoord-0.5)*2.0;float a=(1.0-smoothstep(0.1,1.0,r))*vAlpha;if(a<0.01)discard;gl_FragColor=vec4(uTint*uLight,a);}`,
     }),
   );
   sprayPoints.frustumCulled = false;
@@ -80,6 +81,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
     sprayVel[i * 3 + 1] = vy;
     sprayVel[i * 3 + 2] = vz;
     sprayLife[i] = life;
+    spraySize[i]=0.08+Math.random()*0.36;sprayAlpha[i]=0.55;
   }
 
   const SMOKE_N = 36;
@@ -145,13 +147,17 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
     vr: 0,
     slam: 0,
     throttle: 0,
+    deckWash:0,
   };
 
   const wake = [];
   let wakeT = 0;
   let flickerT = 0;
   let bowRippleCooldown = 0;
-  let sprayBudget=0;
+  let sprayBudget=0,spindriftBudget=0,deckClock=0;
+  const washPoint=new THREE.Vector3(),washSample={h:0,nx:0,ny:1,nz:0,vx:0,vy:0,vz:0,compression:0};
+  const washSites=[[-2.55,3.0],[2.55,3.0],[-2.55,6.0],[2.55,6.0],[-2.25,9.4],[2.25,9.4]];
+  const deckBaseRoughness=()=>systems.bilge==='flooded'?0.97:systems.bilge==='patched'?0.86:0.7575;
   let wasBowAirborne = false;
   const _wf = { h: 0, nx: 0, ny: 1, nz: 0, vx: 0, vy: 0, vz: 0 };
 
@@ -505,21 +511,40 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
       }
     }
 
+    // Wind tears droplets from compressed wave crests near the vessel.
+    spindriftBudget=Math.min(12,spindriftBudget+Math.max(0,windStrength-1.1)*dt*18);
+    while(spindriftBudget>=1){spindriftBudget--;const angle=Math.random()*Math.PI*2,r=6+Math.random()*32,x=s.x+Math.cos(angle)*r,z=s.z+Math.sin(angle)*r;const f=ocean.sampleWaveField(x,z,washSample,2);
+      if(f.compression>0.22){emitSpray(x,f.h+0.1,z,f.vx+windX*2.2,0.7+Math.random()*1.5,f.vz+windZ*2.2,0.6+Math.random()*0.6);}}
+    // Sample the actual outside waterline against the tilted aft deck.
+    deckClock+=dt;
+    if(deckClock>=0.12){const elapsed=deckClock;deckClock=0;let wash=0;
+      root.updateMatrixWorld(true);
+      for(const [x,z] of washSites){washPoint.set(x,DECK_BOUNDS.floorY+0.32,z);hullGroup.localToWorld(washPoint);
+        const f=ocean.sampleWaveField(washPoint.x,washPoint.z,washSample,3),depth=f.h-washPoint.y;
+        if(depth>0.05){wash=Math.max(wash,Math.min(1,depth/1.3));const count=Math.min(9,Math.ceil(depth*5));
+          for(let j=0;j<count;j++)emitSpray(washPoint.x+(Math.random()-0.5)*0.4,washPoint.y+0.2,washPoint.z+(Math.random()-0.5)*0.6,-Math.sign(x)*cs*(1+Math.random()*2)+windX,0.5+Math.random()*1.8,Math.sign(x)*sn*(1+Math.random()*2)+windZ,0.6+Math.random()*0.5);
+        }}
+      s.deckWash+=(wash-s.deckWash)*(1-Math.exp(-elapsed*(wash>s.deckWash?5:0.45)));
+      mats.deckPlanks.roughness=Math.max(0.35,deckBaseRoughness()-s.deckWash*0.45);
+    }
+    sprayPoints.material.uniforms.uLight.value=0.18+dayFactor*0.82;
     for (let i = 0; i < SPRAY_N; i++) {
       if (sprayLife[i] > 0) {
         sprayLife[i] -= dt * 0.85;
+        sprayAlpha[i]=Math.min(0.62,Math.max(0,sprayLife[i])*0.7);
         sprayVel[i * 3 + 1] -= 9.8 * dt;
         // Subtle air drag so spray billows & hangs briefly
-        sprayVel[i * 3] *= 1 - dt * 0.65;
-        sprayVel[i * 3 + 2] *= 1 - dt * 0.65;
+        sprayVel[i * 3] += (windX*2-sprayVel[i*3])*dt*0.65;
+        sprayVel[i * 3 + 2] += (windZ*2-sprayVel[i*3+2])*dt*0.65;
         sprayPos[i * 3] += sprayVel[i * 3] * dt;
         sprayPos[i * 3 + 1] += sprayVel[i * 3 + 1] * dt;
         sprayPos[i * 3 + 2] += sprayVel[i * 3 + 2] * dt;
       } else {
-        sprayPos[i * 3 + 1] = -999;
+        sprayPos[i * 3 + 1] = -999;sprayAlpha[i]=0;
       }
     }
     sprayGeo.attributes.position.needsUpdate = true;
+    sprayGeo.attributes.aAlpha.needsUpdate=true;sprayGeo.attributes.aSize.needsUpdate=true;
 
     // ---- Engine Exhaust Puffs ----
     if (systems.engine !== "dead") {
@@ -561,6 +586,7 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
     state,
     systems,
     applySystemsVisuals,
+    setSprayPixelScale:(height)=>{sprayPoints.material.uniforms.uPixelScale.value=height*0.8;},
     rebaseOrigin,
     step,
   };

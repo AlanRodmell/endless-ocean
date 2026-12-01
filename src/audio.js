@@ -166,7 +166,7 @@ export function createAudioSystem() {
     const swellPulse=0.8+0.12*Math.sin(now*0.45)+0.08*Math.sin(now*0.71);
     surfFilter.frequency.setTargetAtTime(180+energy*650*swellPulse,now,0.35);
     surfGain.gain.setTargetAtTime(0.08+energy*0.24,now,0.35);
-    const wash=Math.min(1,Math.abs(boatState.vy)*0.24+Math.abs(boatState.vr)*0.8+boatState.slam*0.5);
+    const wash=Math.min(1,Math.abs(boatState.vy)*0.24+Math.abs(boatState.vr)*0.8+boatState.slam*0.5+(boatState.deckWash||0)*0.65);
     washGain.gain.setTargetAtTime(wash*0.22,now,0.18);
     washFilter.frequency.setTargetAtTime(350+wash*800,now,0.25);
 
