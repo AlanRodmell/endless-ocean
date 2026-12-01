@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {createOceanSystem} from './ocean.js';
 import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js?v=0.2.4';
-const VERSION='0.2.5';
+const VERSION='0.2.6';
 const $=id=>document.getElementById(id),canvas=$('c');
 $('version').textContent=' / v'+VERSION;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,stencil:true});
@@ -28,7 +28,7 @@ mat.fragmentShader=mat.fragmentShader.replace('void main() {',`void main() {
   float glint=pow(max(0.,dot(transmitted,normalize(vec3(.35,.88,.25)))),180.);
   sky+=vec3(1.,.86,.58)*glint*2.;
   float folds=fbm2(p*.9+vec2(uTime*.16,-uTime*.12));
-  vec3 reflected=mix(vec3(.015,.07,.09),vec3(.08,.27,.30),folds);
+  vec3 reflected=mix(vec3(.008,.035,.045),vec3(.09,.29,.32),folds);float crest=smoothstep(.35,.8,vJ)*smoothstep(.45,.75,fbm2(p*3.+uTime*.2));reflected+=vec3(.22,.35,.36)*crest;
   vec3 col=mix(reflected,sky*(1.-fresnel)+reflected*fresnel,windowMask);
   col+=vec3(.05,.13,.15)*pow(clamp(vJ,0.,1.),2.);
   float d=length(cameraPosition-vWorld);
@@ -67,20 +67,29 @@ for(let y=0;y<256;y++)for(let x=0;x<256;x++){const a=x/256*Math.PI*2,b=y/256*Mat
 sedimentCtx.putImageData(sedimentPixels,0,0);
 const sedimentTexture=new THREE.CanvasTexture(sedimentCanvas);sedimentTexture.wrapS=sedimentTexture.wrapT=THREE.RepeatWrapping;sedimentTexture.repeat.set(32,32);sedimentTexture.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
 const rockMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:1,bumpMap:sedimentTexture,bumpScale:.22});
+const sandColor=new THREE.Color(0x9c8d70),stoneColor=new THREE.Color(0x505951);
 
 // Approximate moving caustic illumination on the seabed, fading with depth.
 const causticTime={value:0};
 rockMat.onBeforeCompile=shader=>{
  shader.uniforms.deepTime=causticTime;
  shader.vertexShader='varying vec3 deepPosition;\n'+shader.vertexShader.replace('#include <worldpos_vertex>','#include <worldpos_vertex>\n deepPosition=(modelMatrix*vec4(transformed,1.0)).xyz;');
- shader.fragmentShader='uniform float deepTime; varying vec3 deepPosition;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`float a=sin(deepPosition.x*.38+sin(deepPosition.z*.31+deepTime*.7)*2.0+deepTime*.4);float b=sin(deepPosition.z*.45+sin(deepPosition.x*.29-deepTime*.5)*2.0);float caustic=pow(max(0.0,1.0-abs(a+b)),9.0)*exp(min(0.0,deepPosition.y)/32.0);outgoingLight+=vec3(.15,.36,.38)*caustic;\n#include <opaque_fragment>`);
+ shader.fragmentShader='uniform float deepTime; varying vec3 deepPosition;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+ float strata=sin(deepPosition.y*2.4+sin(deepPosition.x*.17)*1.7+sin(deepPosition.z*.24));
+ float mottling=sin(deepPosition.x*.8+sin(deepPosition.z*.7)*2.)*sin(deepPosition.z*.93+deepPosition.y*.4);
+ float slope=1.-abs(normalize(cross(dFdx(deepPosition),dFdy(deepPosition))).y);
+ vec3 sand=vec3(.32,.27,.19)*(1.+.16*mottling);
+ vec3 stone=vec3(.16,.19,.17)*(1.+.22*strata+.12*mottling);
+ diffuseColor.rgb=mix(diffuseColor.rgb,mix(sand,stone,smoothstep(.12,.55,slope)),.72);
+ `).replace('#include <opaque_fragment>',`float a=sin(deepPosition.x*.38+sin(deepPosition.z*.31+deepTime*.7)*2.0+deepTime*.4);float b=sin(deepPosition.z*.45+sin(deepPosition.x*.29-deepTime*.5)*2.0);float caustic=pow(max(0.0,1.0-abs(a+b)),9.0)*exp(min(0.0,deepPosition.y)/32.0);outgoingLight+=vec3(.15,.36,.38)*caustic;\n#include <opaque_fragment>`);
 };
 
 const featureGeo=new THREE.ConeGeometry(1,7,6),featureMat=new THREE.MeshStandardMaterial({color:0x2b797e,emissive:0x0b4848,emissiveIntensity:.7});
 const habitatMeshes=new Map();
 function weatheredRock(){const g=new THREE.IcosahedronGeometry(1.6,3),p=g.attributes.position;for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i),f=1+.16*Math.sin(x*3.7+y*2.1)*Math.cos(z*4.2)+.09*Math.sin(z*8+x*5);p.setXYZ(i,x*f,y*f*.65,z*f*1.2);}g.computeVertexNormals();return g;}
+function kelpGeometry(){const p=[],idx=[];for(let blade=0;blade<7;blade++){const angle=blade*2.399,base=p.length/3;for(let j=0;j<=18;j++){const t=j/18,y=-2.5+t*(3.3+blade*.23),w=.24*Math.pow(Math.sin(Math.PI*t),.7),bend=t*t*(.55+blade*.07),cx=Math.cos(angle)*bend,cz=Math.sin(angle)*bend;for(const s of [-1,1])p.push(cx+s*w*Math.sin(angle),y,cz-s*w*Math.cos(angle)+.08*Math.sin(t*15+blade));if(j){const a=base+j*2;idx.push(a-2,a-1,a,a-1,a+1,a);}}}const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setIndex(idx);g.computeVertexNormals();return g;}
 const habitatAssets={
- kelp:[new THREE.CylinderGeometry(.08,.22,5,5),new THREE.MeshStandardMaterial({color:0x426c32,roughness:.9})],
+ kelp:[kelpGeometry(),new THREE.MeshStandardMaterial({color:0x526b28,roughness:.75,side:THREE.DoubleSide})],
  vent:[new THREE.CylinderGeometry(.65,1.3,5,7),new THREE.MeshStandardMaterial({color:0x4a3931,roughness:1})],
  glow:[new THREE.IcosahedronGeometry(.8,1),new THREE.MeshStandardMaterial({color:0x267c85,emissive:0x1bc9bf,emissiveIntensity:1.5})],
  rock:[weatheredRock(),new THREE.MeshStandardMaterial({color:0x646961,roughness:1,bumpMap:sedimentTexture,bumpScale:.12})]
