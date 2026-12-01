@@ -1,0 +1,32 @@
+[
+  {
+    "file": "giant-kelp-lod0.glb",
+    "url": "https://tevy.dev/models/kelp-stalk/v1/lod0.glb",
+    "license": "CC0-1.0",
+    "source": "https://tevy.dev/models/kelp-stalk"
+  },
+  {
+    "file": "giant-kelp-lod1.glb",
+    "url": "https://tevy.dev/models/kelp-stalk/v1/lod1.glb",
+    "license": "CC0-1.0",
+    "source": "https://tevy.dev/models/kelp-stalk"
+  },
+  {
+    "file": "giant-kelp-lod2.glb",
+    "url": "https://tevy.dev/models/kelp-stalk/v1/lod2.glb",
+    "license": "CC0-1.0",
+    "source": "https://tevy.dev/models/kelp-stalk"
+  },
+  {
+    "file": "kelp-clump.glb",
+    "url": "https://grab3d.com/dl/seaweed/seaweed.glb",
+    "license": "CC0-1.0",
+    "source": "https://grab3d.com/models/nature/seaweed/"
+  },
+  {
+    "file": "kelp-frond-cluster.glb",
+    "url": "https://cdn.3dassets.dev/assets/36984/v1/model.glb",
+    "license": "CC0-1.0",
+    "source": "https://3dassets.dev/assets/sunken-city-and-underwater-ruins-kelp-frond-cluster-03fbdaa1"
+  }
+]
