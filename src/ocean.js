@@ -1,0 +1,630 @@
+import * as THREE from "three";
+
+// ---- Shared Gerstner wave spectrum ----
+export const WIND_ANGLE = 0.5;
+const WAVELENGTHS = [62, 41, 27, 18, 13, 10, 8, 6.5, 180, 310];
+const DIR_OFFSETS = [0, 0.35, -0.4, 0.7, -0.7, 0.2, 1, -1, 0.15, -0.25];
+const TWO_PI = Math.PI * 2;
+const GRAVITY = 9.81;
+
+export const WAVE_COUNT = WAVELENGTHS.length;
+
+function smoothstep(e0, e1, x) {
+  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+}
+
+// Common GLSL sky + lighting + fog functions shared by Ocean & Sky Dome
+export const SKY_GLSL = `
+uniform float uTime, uCloud, uFogK, uRain;
+uniform vec3 uSun, uMoon;
+
+float hash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+    mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
+
+float dayFactor() {
+  return smoothstep(-0.08, 0.3, uSun.y);
+}
+
+vec3 sunCol() {
+  return mix(vec3(1.0, 0.5, 0.22), vec3(1.0, 0.95, 0.86), smoothstep(0.0, 0.4, uSun.y))
+    * smoothstep(-0.03, 0.08, uSun.y)
+    * 3.2
+    * (1.0 - 0.85 * smoothstep(0.4, 1.0, uCloud))
+    * (1.0 - 0.8 * uFogK);
+}
+
+vec3 moonCol() {
+  return vec3(0.45, 0.55, 0.85)
+    * 0.5
+    * smoothstep(0.0, 0.15, uMoon.y)
+    * (1.0 - smoothstep(-0.03, 0.08, uSun.y))
+    * (1.0 - 0.7 * smoothstep(0.4, 1.0, uCloud));
+}
+
+float clouds(vec3 rd) {
+  vec2 uv = rd.xz / (abs(rd.y) + 0.15) * 0.6 + vec2(uTime * 0.006, uTime * 0.002);
+  float f = noise(uv) * 0.55 + noise(uv * 2.3 + 3.0) * 0.3 + noise(uv * 5.1 + 8.0) * 0.15;
+  float lo = 0.8 - 0.55 * uCloud;
+  return smoothstep(lo, lo + 0.28, f) * smoothstep(0.0, 0.12, rd.y);
+}
+
+vec3 skyColor(vec3 rd) {
+  rd = normalize(rd);
+  float dy = dayFactor();
+  float warm = 1.0 - smoothstep(0.0, 0.4, uSun.y);
+  vec3 zen = mix(vec3(0.003, 0.006, 0.02), mix(vec3(0.04, 0.14, 0.42), vec3(0.05, 0.1, 0.3), warm), dy);
+  vec3 hor = mix(vec3(0.01, 0.015, 0.03), mix(vec3(0.42, 0.58, 0.78), vec3(0.9, 0.45, 0.25), warm), dy);
+
+  float sg = max(dot(rd, normalize(uSun)), 0.0);
+  vec3 col = mix(hor, zen, pow(max(rd.y, 0.0), 0.5));
+  col += sunCol() * (pow(sg, 6.0) * 0.04 + pow(sg, 64.0) * 0.12 + smoothstep(0.9996, 0.9998, sg) * 2.0);
+
+  vec3 cc = mix(vec3(0.8), vec3(1.0, 0.6, 0.45), warm) * (0.03 + 0.97 * dy);
+  float ov = smoothstep(0.5, 1.0, uCloud);
+  cc *= (1.0 - 0.5 * ov) * (1.0 - 0.55 * uRain);
+
+  vec3 md = normalize(uMoon);
+  float mg = max(dot(rd, md), 0.0);
+  float night = (1.0 - dy) * (1.0 - smoothstep(0.3, 0.8, uCloud));
+  col += vec3(0.5, 0.6, 0.9) * night * (smoothstep(0.9993, 0.9996, mg) * 1.2 + pow(mg, 60.0) * 0.03) * step(0.0, rd.y + 0.05);
+
+  vec2 sp = floor(rd.xz / (rd.y + 0.25) * 55.0);
+  col += vec3(0.8, 0.85, 1.0) * step(0.9965, hash(sp)) * (0.5 + 0.5 * sin(uTime * 3.0 + hash(sp + 9.0) * 30.0)) * night * 0.6 * smoothstep(0.0, 0.1, rd.y);
+
+  col = mix(col, vec3(0.35, 0.38, 0.42) * (0.04 + 0.96 * dy) * (1.0 - 0.4 * uRain), ov * 0.8);
+  col = mix(col, cc, clouds(rd) * 0.85);
+
+  vec3 fc = vec3(0.55, 0.6, 0.65) * (0.06 + 0.94 * dy) * (1.0 - 0.4 * uRain);
+  return mix(col, fc, uFogK * (1.0 - smoothstep(0.0, 0.6, rd.y) * (1.0 - 0.45 * uFogK)));
+}
+
+float fogFactor(float dist) {
+  return 1.0 - exp(-pow(dist / max(28.0, 260.0 - 210.0 * uFogK), 1.55));
+}
+`;
+
+export function createOceanSystem() {
+  // Base wave definitions: [dirX, dirZ, k, baseAmp]
+  const uW = WAVELENGTHS.map((L, i) => {
+    const a = WIND_ANGLE + DIR_OFFSETS[i];
+    return new THREE.Vector4(
+      Math.cos(a),
+      Math.sin(a),
+      TWO_PI / L,
+      L * (i < 8 ? 0.015 : 0.017),
+    );
+  });
+
+  // Precomputed wave constants & per-frame wrapped phases for infinite runtime precision
+  const waves = WAVELENGTHS.map((L, i) => {
+    const k = TWO_PI / L;
+    const omega = Math.sqrt(GRAVITY * k);
+    return {
+      L,
+      k,
+      omega,
+      baseAmp: uW[i].w,
+      baseDx: uW[i].x,
+      baseDz: uW[i].y,
+      dx: uW[i].x,
+      dz: uW[i].y,
+      amp: 0,
+      phase: 0,
+      isBig: i >= 8,
+    };
+  });
+
+  // Wrapped phases passed to GPU (vec4/float array)
+  const uPhase = new Float32Array(WAVE_COUNT);
+
+  // Surface ripples for bobber / fish / floating salvage: vec4(worldX, worldZ, radius/strength, age01)
+  const RIPPLE_COUNT = 8;
+  const uRipples = Array.from(
+    { length: RIPPLE_COUNT },
+    () => new THREE.Vector4(0, 0, 0, 1),
+  );
+
+  const uniforms = {
+    uTime: { value: 0 },
+    uSun: { value: new THREE.Vector3(0, 0.5, 0) },
+    uMoon: { value: new THREE.Vector3(0, -1, 0) },
+    uAmp: { value: 0.65 },
+    uChop: { value: 0.75 },
+    uBig: { value: 0.55 },
+    uW: { value: uW },
+    uPhase: { value: uPhase },
+    uOff: { value: new THREE.Vector2() }, // Snapped grid origin in local world space
+    uOrigin: { value: new THREE.Vector2() }, // Floating-origin world accumulator for texture/noise continuity
+    uFocus: { value: new THREE.Vector2() }, // Boat XZ for camera-independent wave LOD
+    uBoat: { value: new THREE.Vector4() }, // (x, z, -heading, slam)
+    uBoatHull: { value: new THREE.Vector4(2.05, 6.75, 0.0, 0.55) }, // (halfBeam, halfLen, boatY, deckMaskY)
+    uWake: { value: Array.from({ length: 24 }, () => new THREE.Vector3()) },
+    uRipples: { value: uRipples },
+    uCloud: { value: 0.7 },
+    uFogK: { value: 0.05 },
+    uRain: { value: 0 },
+    uRot: { value: new THREE.Vector2(1, 0) },
+    uWind: { value: new THREE.Vector2(Math.cos(WIND_ANGLE), Math.sin(WIND_ANGLE)) },
+    uLampPos: { value: new THREE.Vector3() },
+    uLampCol: { value: new THREE.Vector3() },
+  };
+
+  // ---- Ocean ShaderMaterial (uses Three.js built-in tone mapping + colorspace) ----
+  // Stencil test skips pixels marked 1 by the boat's interior deck-opening cap
+  const waterMat = new THREE.ShaderMaterial({
+    uniforms,
+    stencilWrite: true,
+    stencilRef: 1,
+    stencilFunc: THREE.NotEqualStencilFunc,
+    stencilFail: THREE.KeepStencilOp,
+    stencilZFail: THREE.KeepStencilOp,
+    stencilZPass: THREE.KeepStencilOp,
+    vertexShader: `
+uniform float uAmp, uChop, uBig;
+uniform vec4 uW[${WAVE_COUNT}];
+uniform float uPhase[${WAVE_COUNT}];
+uniform vec2 uRot, uOff, uFocus;
+uniform vec4 uBoat, uBoatHull;
+
+varying vec3 vN;
+varying vec3 vWorld;
+varying float vH, vJ, vTrailJ;
+
+float hullHalfBeam(float t) {
+  return uBoatHull.x * (
+    t < 0.34
+      ? pow(max(t / 0.34, 0.0), 0.72)
+      : (t < 0.86 ? 1.0 : 1.0 - 0.28 * pow((t - 0.86) / 0.14, 2.0))
+  );
+}
+
+void main() {
+  vec3 p = position + vec3(uOff.x, 0.0, uOff.y);
+  vec3 o = vec3(0.0);
+  vec3 n = vec3(0.0, 1.0, 0.0);
+  float J = 0.0;
+  float trailJ = 0.0;
+  float dist = length(p.xz - uFocus);
+
+  for (int i = 0; i < ${WAVE_COUNT}; i++) {
+    vec4 w = uW[i];
+    vec2 d = vec2(uRot.x * w.x - uRot.y * w.y, uRot.y * w.x + uRot.x * w.y);
+    float L = 6.2831853 / w.z;
+    float a = w.w * (i < 8 ? uAmp : uBig) * (1.0 - smoothstep(L * 6.0, L * 14.0, dist));
+    float ka = w.z * a;
+    float f = w.z * dot(d, p.xz) - uPhase[i];
+    float s = sin(f), c = cos(f);
+    o.xz += d * uChop * a * c;
+    o.y += a * s;
+    n.xz -= d * ka * c;
+    n.y -= uChop * ka * s;
+    J += uChop * ka * s;
+    // Slightly lagged phase behind crest for lingering whitecap foam
+    trailJ += uChop * ka * sin(f + 0.65);
+  }
+
+  vec3 wp = p + o;
+
+  // Hull displacement pocket: smoothly depress ocean vertices inside the hull planform
+  // below the keel so storm crests hug the outer hull sides and never poke through the deck.
+  vec2 bp = wp.xz - uBoat.xy;
+  if (dot(bp, bp) < (uBoatHull.y + 4.0) * (uBoatHull.y + 4.0)) {
+    float ch = cos(uBoat.z), sh = sin(uBoat.z);
+    vec2 bl = vec2(ch * bp.x - sh * bp.y, sh * bp.x + ch * bp.y);
+    float tHull = clamp((bl.y + uBoatHull.y) / (2.0 * uBoatHull.y), 0.0, 1.0);
+    float hb = hullHalfBeam(tHull);
+    float rx = abs(bl.x) / max(hb, 0.25);
+    float rz = abs(bl.y) / uBoatHull.y;
+    float inside = (1.0 - smoothstep(0.68, 1.0, rx)) * (1.0 - smoothstep(0.84, 1.0, rz));
+    if (inside > 0.001) {
+      float keelFloor = uBoatHull.z - 0.65;
+      wp.y = mix(wp.y, min(wp.y, keelFloor), inside);
+    }
+  }
+
+  vN = normalize(n);
+  vWorld = wp;
+  vH = o.y;
+  vJ = J;
+  vTrailJ = trailJ;
+  gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+}
+`,
+    fragmentShader:
+      SKY_GLSL +
+      `
+uniform float uAmp, uChop, uBig;
+uniform vec2 uWind, uOrigin;
+uniform vec4 uBoat, uBoatHull;
+uniform vec3 uWake[24];
+uniform vec4 uRipples[${RIPPLE_COUNT}];
+uniform vec3 uLampPos, uLampCol;
+
+varying vec3 vN;
+varying vec3 vWorld;
+varying float vH, vJ, vTrailJ;
+
+float fbm2(vec2 p) {
+  return noise(p) * 0.65 + noise(p * 2.3 + 7.0) * 0.35;
+}
+
+vec2 grad(vec2 p) {
+  float e = 0.12, a = fbm2(p);
+  return vec2(fbm2(p + vec2(e, 0.0)) - a, fbm2(p + vec2(0.0, e)) - a) / e;
+}
+
+void main() {
+  vec2 bp = vWorld.xz - uBoat.xy;
+  float ch = cos(uBoat.z), sh = sin(uBoat.z);
+  vec2 bl = vec2(ch * bp.x - sh * bp.y, sh * bp.x + ch * bp.y);
+
+  // Match hull taper along Z (-halfLen = bow, +halfLen = stern) for waterline foam
+  float tHull = clamp((bl.y + uBoatHull.y) / (2.0 * uBoatHull.y), 0.0, 1.0);
+  float halfBeam = uBoatHull.x * (
+    tHull < 0.34
+      ? pow(max(tHull / 0.34, 0.0), 0.72)
+      : (tHull < 0.86 ? 1.0 : 1.0 - 0.28 * pow((tHull - 0.86) / 0.14, 2.0))
+  );
+
+  vec3 toCam = cameraPosition - vWorld;
+  float dist = length(toCam);
+  vec3 V = toCam / max(dist, 0.001);
+
+  // Continuous noise coords across floating-origin rebases
+  vec2 p = vWorld.xz + uOrigin;
+  float fade = 1.0 - smoothstep(45.0, 240.0, dist);
+
+  vec2 g1 = grad(p * 0.55 + uWind * uTime * 0.48);
+  vec2 g2 = grad(p * 1.85 - vec2(uWind.y, -uWind.x) * uTime * 0.34);
+  vec3 N = normalize(vN + vec3(g1.x * 0.1 + g2.x * 0.06, 0.0, g1.y * 0.1 + g2.y * 0.06) * fade);
+
+  // Raindrop rings
+  if (uRain > 0.01) {
+    vec2 rp = p * 1.6;
+    vec2 id = floor(rp), f = fract(rp) - 0.5;
+    float h0 = hash(id + 5.0);
+    float ph = fract(uTime * 0.9 + h0 * 7.0);
+    vec2 dv = f - (vec2(hash(id + 1.3), hash(id + 2.7)) - 0.5) * 0.5;
+    float r = length(dv);
+    float ring = smoothstep(0.07, 0.0, abs(r - ph * 0.45)) * (1.0 - ph) * step(h0, uRain);
+    N = normalize(N + vec3(dv.x, 0.0, dv.y) / max(r, 0.02) * ring * 0.6 * fade);
+  }
+
+  // Interactive surface ripples (bobber, floating salvage, fish cues)
+  for (int i = 0; i < ${RIPPLE_COUNT}; i++) {
+    vec4 rp = uRipples[i];
+    if (rp.z > 0.001 && rp.w < 1.0) {
+      vec2 dv = vWorld.xz - rp.xy;
+      float r = length(dv);
+      float rad = mix(0.25, rp.z, rp.w);
+      float ring = smoothstep(0.28, 0.0, abs(r - rad)) * (1.0 - rp.w);
+      N = normalize(N + vec3(dv.x, 0.0, dv.y) / max(r, 0.05) * ring * 0.45);
+    }
+  }
+
+  N = normalize(mix(N, vec3(0.0, 1.0, 0.0), smoothstep(180.0, 560.0, dist) * 0.6));
+
+  float dy = dayFactor() * (1.0 - 0.35 * smoothstep(0.4, 1.0, uCloud) - 0.15 * uRain);
+  float sunUp = smoothstep(-0.06, 0.0, uSun.y);
+  vec3 sc = sunCol() + moonCol();
+  vec3 L = normalize(mix(normalize(uMoon), normalize(uSun), sunUp));
+
+  float ndv = clamp(dot(N, V), 0.02, 1.0);
+  float fres = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+  vec3 R = reflect(-V, N);
+  R.y = abs(R.y);
+  vec3 refl = skyColor(R);
+
+  // Deeper pelagic water color with subtle clarity & subsurface scattering near crests
+  float hn = clamp(vH / (2.2 * uAmp + 3.2 * uBig + 0.001) + 0.5, 0.0, 1.0);
+  vec3 deepCol = vec3(0.003, 0.025, 0.058);
+  vec3 shallowTint = vec3(0.015, 0.17, 0.21);
+  vec3 body = mix(deepCol, shallowTint, clamp(hn * hn * 1.35 + (1.0 - ndv) * 0.12, 0.0, 1.0)) * (0.14 + 0.86 * dy);
+
+  float sss = pow(clamp(dot(V, -L + N * 0.35) * 0.5 + 0.5, 0.0, 1.0), 4.0) * smoothstep(0.5, 0.85, hn);
+  body += vec3(0.03, 0.28, 0.24) * sss * dy * 1.65;
+
+  vec3 col = mix(body, refl, fres);
+
+  // Sun / Moon specular glitter
+  vec3 H = normalize(L + V);
+  float ndh = max(dot(N, H), 0.0);
+  float F2 = 0.02 + 0.98 * pow(1.0 - max(dot(H, V), 0.0), 5.0);
+  col += sc * F2 * (140.0 * pow(ndh, 850.0) + 0.65 * pow(ndh, 55.0)) * max(dot(N, L), 0.0) * 0.5;
+
+  // Warm boat deck-lamp reflection on nearby water (huge at dusk/night)
+  vec3 toLamp = uLampPos - vWorld;
+  float lDist = length(toLamp);
+  if (lDist < 42.0 && dot(uLampCol, uLampCol) > 0.0001) {
+    vec3 lDir = toLamp / max(lDist, 0.01);
+    vec3 lH = normalize(lDir + V);
+    float lSpec = pow(max(dot(N, lH), 0.0), 42.0) * 1.6 + max(dot(N, lDir), 0.0) * 0.14;
+    float atten = 1.0 / (1.0 + lDist * lDist * 0.045);
+    col += uLampCol * lSpec * atten;
+  }
+
+  // Whitecap foam + lingering trailing foam
+  float zScale = 0.2 * uAmp * uChop + 0.08 * uBig * uChop + 0.001;
+  float z = vJ / zScale;
+  float zTrail = vTrailJ / zScale;
+  float fn = noise(p * 1.3 + vec2(3.0, uTime * 0.08)) * 0.6 + noise(p * 3.1 - uTime * 0.16) * 0.4;
+  float crestFoam = smoothstep(1.05, 1.85, z + (fn - 0.5) * 1.1);
+  float trailFoam = smoothstep(1.25, 2.2, zTrail + (fn - 0.5) * 1.3) * 0.42;
+  float foam = max(crestFoam, trailFoam) * (1.0 - smoothstep(220.0, 580.0, dist) * 0.55);
+  vec3 foamCol = vec3(0.88, 0.93, 0.96) * (0.06 + 0.85 * dy * (0.5 + 0.5 * max(L.y, 0.0)));
+  col = mix(col, foamCol, foam * 0.9);
+
+  // Hull waterline foam & wake
+  float bfoam = 0.0;
+  if (dot(bp, bp) < 4200.0) {
+    float m = length(vec2(bl.x / max(halfBeam + 0.25, 0.6), bl.y / (uBoatHull.y + 0.45)));
+    float ringW = 1.28 + uBoat.w * 0.48;
+    bfoam = smoothstep(0.78, 0.94, m) * (1.0 - smoothstep(1.02, ringW, m)) * (0.55 + 0.45 * fn) * (0.9 + uBoat.w * 0.6);
+    for (int i = 0; i < 24; i++) {
+      vec3 w = uWake[i];
+      if (w.z > 0.01) {
+        float dd = length(vWorld.xz - w.xy);
+        float rad = 1.0 + (1.0 - w.z) * 3.8;
+        bfoam = max(bfoam, smoothstep(rad, rad * 0.42, dd) * w.z * (0.35 + 0.65 * fn) * 0.88);
+      }
+    }
+  }
+  col = mix(col, foamCol, clamp(bfoam, 0.0, 1.0) * 0.9);
+
+  // Horizon fog matching boat & sky
+  vec3 rd = -V;
+  col = mix(col, skyColor(vec3(rd.x, 0.012, rd.z)), fogFactor(dist));
+
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`,
+  });
+
+  // ---- Snapped non-uniform ocean mesh ----
+  const R = 700;
+  const SEG = 280;
+  const geo = new THREE.PlaneGeometry(2, 2, SEG, SEG).rotateX(-Math.PI / 2);
+  const pa = geo.attributes.position;
+  for (let i = 0; i < pa.count; i++) {
+    const u = pa.getX(i);
+    const v = pa.getZ(i);
+    pa.setX(i, R * (0.28 * u + 0.72 * u * Math.abs(u)));
+    pa.setZ(i, R * (0.28 * v + 0.72 * v * Math.abs(v)));
+  }
+  const mesh = new THREE.Mesh(geo, waterMat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
+
+  // Grid snap quantum (~cell spacing near center: 2 * 0.28 * 700 / 280 = 1.4m)
+  const GRID_SNAP = (2 * 0.28 * R) / SEG;
+
+  // ---- Sky Dome ----
+  const skyMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: uniforms.uTime,
+      uSun: uniforms.uSun,
+      uMoon: uniforms.uMoon,
+      uCloud: uniforms.uCloud,
+      uFogK: uniforms.uFogK,
+      uRain: uniforms.uRain,
+    },
+    side: THREE.BackSide,
+    depthWrite: false,
+    depthTest: false,
+    vertexShader: `
+varying vec3 vD;
+void main() {
+  vD = position;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`,
+    fragmentShader:
+      SKY_GLSL +
+      `
+varying vec3 vD;
+void main() {
+  gl_FragColor = vec4(skyColor(vD), 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`,
+  });
+
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(1400, 32, 16), skyMat);
+  dome.renderOrder = -1;
+  dome.frustumCulled = false;
+
+  // ---- Screen-space Rain Overlay ----
+  const rainUniforms = {
+    uTime: uniforms.uTime,
+    uRain: uniforms.uRain,
+    uAspect: { value: 1 },
+    uTint: { value: new THREE.Vector3(0.7, 0.75, 0.8) },
+  };
+  const rainMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(2, 2),
+    new THREE.ShaderMaterial({
+      uniforms: rainUniforms,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      vertexShader: `varying vec2 vUv; void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+      fragmentShader: `
+uniform float uTime, uRain, uAspect;
+uniform vec3 uTint;
+varying vec2 vUv;
+float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float layer(float sc, float sp, float seed) {
+  vec2 uv = vec2(vUv.x * uAspect + vUv.y * 0.12, vUv.y);
+  float cx = floor(uv.x * sc), fx = fract(uv.x * sc);
+  float h = hash(vec2(cx, seed)), y = uv.y * 2.0 + uTime * sp * (0.8 + h * 0.4) + h * 20.0;
+  float id = floor(y), fy = fract(y);
+  float on = step(0.55, hash(vec2(cx + id * 7.1, seed + 3.0)));
+  return (1.0 - smoothstep(0.0, 0.35, abs(fx - 0.5))) * (1.0 - smoothstep(0.0, 0.35, fy)) * on;
+}
+void main() {
+  float a = (layer(55.0, 2.8, 1.0) * 0.5 + layer(95.0, 3.6, 2.0) * 0.4 + layer(160.0, 4.6, 3.0) * 0.3) * uRain * 0.55;
+  gl_FragColor = vec4(uTint, clamp(a, 0.0, 1.0));
+}`,
+    }),
+  );
+  rainMesh.frustumCulled = false;
+  rainMesh.renderOrder = 10;
+  rainMesh.visible = false;
+
+  // ---- Per-frame wave state update (phase wrapping + precomputed directions/amps) ----
+  function updateWaves(dtWave, focusX, focusZ) {
+    const rx = uniforms.uRot.value.x;
+    const ry = uniforms.uRot.value.y;
+    const amp = uniforms.uAmp.value;
+    const big = uniforms.uBig.value;
+
+    // Keep uTime bounded for noise shaders while wrapping wave phases cleanly
+    uniforms.uTime.value = (uniforms.uTime.value + dtWave) % 36000;
+    uniforms.uFocus.value.set(focusX, focusZ);
+
+    // Snap grid origin to prevent vertex swimming
+    uniforms.uOff.value.set(
+      Math.round(focusX / GRID_SNAP) * GRID_SNAP,
+      Math.round(focusZ / GRID_SNAP) * GRID_SNAP,
+    );
+
+    for (let i = 0; i < WAVE_COUNT; i++) {
+      const w = waves[i];
+      w.dx = rx * w.baseDx - ry * w.baseDz;
+      w.dz = ry * w.baseDx + rx * w.baseDz;
+      w.amp = w.baseAmp * (w.isBig ? big : amp);
+      w.phase = (w.phase + w.omega * dtWave) % TWO_PI;
+      if (w.phase < 0) w.phase += TWO_PI;
+      uPhase[i] = w.phase;
+    }
+
+    // Advance active ripples
+    for (let i = 0; i < RIPPLE_COUNT; i++) {
+      const rp = uRipples[i];
+      if (rp.w < 1.0) {
+        rp.w = Math.min(1.0, rp.w + dtWave * 0.45);
+      }
+    }
+  }
+
+  // Shift wave phases when rebasing the floating origin by (dx, dz) so waves don't jump
+  function rebaseOrigin(dx, dz) {
+    uniforms.uOrigin.value.x += dx;
+    uniforms.uOrigin.value.y += dz;
+    for (let i = 0; i < WAVE_COUNT; i++) {
+      const w = waves[i];
+      // p_new = p_old - (dx, dz) => k*dot(d, p_old) - phase_old = k*dot(d, p_new) - (phase_old - k*dot(d, (dx, dz)))
+      w.phase = (w.phase - w.k * (w.dx * dx + w.dz * dz)) % TWO_PI;
+      if (w.phase < 0) w.phase += TWO_PI;
+      uPhase[i] = w.phase;
+    }
+    for (let i = 0; i < RIPPLE_COUNT; i++) {
+      if (uRipples[i].w < 1.0) {
+        uRipples[i].x -= dx;
+        uRipples[i].y -= dz;
+      }
+    }
+  }
+
+  let nextRipple = 0;
+  function spawnRipple(x, z, maxRadius = 2.6) {
+    const rp = uRipples[nextRipple];
+    nextRipple = (nextRipple + 1) % RIPPLE_COUNT;
+    rp.set(x, z, maxRadius, 0.0);
+  }
+
+  // ---- Fast, camera-independent CPU wave sampler (matches vertex shader) ----
+  const _out = { h: 0, nx: 0, ny: 1, nz: 0, vx: 0, vy: 0, vz: 0 };
+
+  function sampleWaveField(x, z, out = _out, iterations = 3) {
+    const ch = uniforms.uChop.value;
+    const fx = uniforms.uFocus.value.x;
+    const fz = uniforms.uFocus.value.y;
+
+    let px = x;
+    let pz = z;
+
+    for (let it = 0; it < iterations; it++) {
+      let ox = 0;
+      let oz = 0;
+      const dist = Math.hypot(px - fx, pz - fz);
+      for (let i = 0; i < WAVE_COUNT; i++) {
+        const w = waves[i];
+        const a = w.amp * (1 - smoothstep(w.L * 6, w.L * 14, dist));
+        const f = w.k * (w.dx * px + w.dz * pz) - w.phase;
+        const c = Math.cos(f);
+        ox += w.dx * ch * a * c;
+        oz += w.dz * ch * a * c;
+      }
+      px = x - ox;
+      pz = z - oz;
+    }
+
+    let h = 0,
+      nx = 0,
+      ny = 1,
+      nz = 0,
+      vx = 0,
+      vy = 0,
+      vz = 0;
+    const dist = Math.hypot(px - fx, pz - fz);
+
+    for (let i = 0; i < WAVE_COUNT; i++) {
+      const w = waves[i];
+      const a = w.amp * (1 - smoothstep(w.L * 6, w.L * 14, dist));
+      const ka = w.k * a;
+      const f = w.k * (w.dx * px + w.dz * pz) - w.phase;
+      const s = Math.sin(f);
+      const c = Math.cos(f);
+      h += a * s;
+      nx -= w.dx * ka * c;
+      ny -= ch * ka * s;
+      nz -= w.dz * ka * c;
+      vx += w.dx * ch * a * w.omega * s;
+      vy -= a * w.omega * c;
+      vz += w.dz * ch * a * w.omega * s;
+    }
+
+    const nLen = Math.hypot(nx, ny, nz) || 1;
+    out.h = h;
+    out.nx = nx / nLen;
+    out.ny = ny / nLen;
+    out.nz = nz / nLen;
+    out.vx = vx;
+    out.vy = vy;
+    out.vz = vz;
+    return out;
+  }
+
+  function getWaveHeight(x, z) {
+    return sampleWaveField(x, z, _out, 2).h;
+  }
+
+  return {
+    mesh,
+    dome,
+    rainMesh,
+    rainUniforms,
+    uniforms,
+    updateWaves,
+    rebaseOrigin,
+    spawnRipple,
+    sampleWaveField,
+    getWaveHeight,
+  };
+}
