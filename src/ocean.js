@@ -148,10 +148,11 @@ export function createOceanSystem() {
 
   // Wrapped phases passed to GPU (vec4/float array)
   const uPhase = new Float32Array(WAVE_COUNT);
-  const bands=[createSpectralBand({n:64,length:240,peak:36,minL:12,maxL:120,heading:0.5,seed:71}),createSpectralBand({n:64,length:960,peak:210,minL:90,heading:1.25,seed:93,gamma:2}),createSpectralBand({n:64,length:64,peak:7,minL:3,maxL:14,heading:0.5,seed:121,gamma:2})];
+  const bands=[createSpectralBand({n:64,length:240,peak:36,minL:12,maxL:240,heading:0.5,seed:71}),createSpectralBand({n:64,length:960,peak:210,minL:90,heading:1.25,seed:93,gamma:2}),createSpectralBand({n:64,length:64,peak:7,minL:3,maxL:14,heading:0.5,seed:121,gamma:2})];
   const makeTexture=(b,field)=>{const t=new THREE.DataTexture(b[field],b.n,b.n,THREE.RGBAFormat,THREE.FloatType);t.minFilter=t.magFilter=THREE.NearestFilter;t.generateMipmaps=false;t.needsUpdate=true;return t;};
   const spectralTextures=bands.flatMap(b=>['data','motion','derivatives'].map(field=>makeTexture(b,field)));
-  let spectralEnabled=false,spectralTime=0;
+  let spectralEnabled=false,spectralTime=0,windPeak=42,swellPeak=210,shortShare=0.06;
+  function setSeaPeriods(windPeriod,swellPeriod,shortEnergy){windPeak=9.81*windPeriod**2/(2*Math.PI);swellPeak=9.81*swellPeriod**2/(2*Math.PI);shortShare=shortEnergy;}
   const spectralOffset=new THREE.Vector4(),shortOffset=new THREE.Vector2();
   const spectralA=new Float32Array(4),spectralB=new Float32Array(4),motionA=new Float32Array(4),motionB=new Float32Array(4),derivA=new Float32Array(4),derivB=new Float32Array(4),spectralC=new Float32Array(4),motionC=new Float32Array(4),derivC=new Float32Array(4);
   function setWaveModel(name){spectralEnabled=name==="fft";uniforms.uSpectral.value=spectralEnabled?1:0;}
@@ -591,7 +592,7 @@ void main() {
     }
 
     spectralTime+=dtWave;
-    if(spectralEnabled){bands[0].update(spectralTime,amp*Math.sqrt(0.94));bands[1].update(spectralTime,big);bands[2].update(spectralTime,amp*Math.sqrt(0.06));uniforms.uSpecChop.value=Math.min(uniforms.uChop.value*1.8,0.72/Math.max(0.001,Math.SQRT2*(bands[0].maxGradient+bands[1].maxGradient+bands[2].maxGradient)));for(const t of spectralTextures)t.needsUpdate=true;}
+    if(spectralEnabled){bands[0].setPeak(windPeak);bands[1].setPeak(swellPeak);bands[0].update(spectralTime,amp*Math.sqrt(1-shortShare));bands[1].update(spectralTime,big);bands[2].update(spectralTime,amp*Math.sqrt(shortShare));uniforms.uSpecChop.value=Math.min(uniforms.uChop.value*1.8,0.72/Math.max(0.001,Math.SQRT2*(bands[0].maxGradient+bands[1].maxGradient+bands[2].maxGradient)));for(const t of spectralTextures)t.needsUpdate=true;}
     // Near-field foam parcels persist after formation and follow local flow.
     if(quality!=="low"){
       for(const fp of uniforms.uFoamPatches.value){if(fp.w<=0)continue;const f=sampleWaveField(fp.x,fp.y,foamSample,1);fp.x+=(f.vx*0.45+uniforms.uWind.value.x*0.15)*dtWave;fp.y+=(f.vz*0.45+uniforms.uWind.value.y*0.15)*dtWave;fp.z+=dtWave*0.28;fp.w=Math.max(0,fp.w-dtWave*0.14);}
@@ -740,5 +741,6 @@ void main() {
     limitChop,
     setQuality,
     setWaveModel,
+    setSeaPeriods,
   };
 }

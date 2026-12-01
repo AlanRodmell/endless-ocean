@@ -32,11 +32,18 @@ export function createSpectralBand({n=64,length=256,peak=42,width=0.6,heading=0.
     if(L<minL||L>maxL)continue;
     const weight=(spectrum==="jonswap"?jonswapWeight(k,peak,gamma):Math.exp(-0.5*(Math.log(L/peak)/width)**2)/Math.max(k*k,0.000001))*Math.pow(Math.abs(align),4);
     const dir=align>=0?1:-1;const phase=random()*TAU;
-    modes.push({i,j,omega:Math.sqrt(G*k)*dir,phase,weight,dx:kx/k,dz:kz/k});sum+=weight;
+    modes.push({i,j,omega:Math.sqrt(G*k)*dir,phase,weight,k,directionWeight:Math.pow(Math.abs(align),4),dx:kx/k,dz:kz/k});sum+=weight;
   }
   // Hs=4*sqrt(variance), variance=sum(A^2/2); coefficients are A*N^2/2.
   if(!(sum>0))throw Error('Empty spectral band');
   for(const mode of modes)mode.a=count*0.5*Math.sqrt(mode.weight/(8*sum));
+  let currentPeak=peak;
+  function setPeak(next){
+    if(spectrum!=="jonswap"||Math.abs(next-currentPeak)<0.5)return;
+    currentPeak=next;let total=0;
+    for(const q of modes){q.weight=jonswapWeight(q.k,next,gamma)*q.directionWeight;total+=q.weight;}
+    if(total>0)for(const q of modes)q.a=count*0.5*Math.sqrt(q.weight/(8*total));
+  }
   function update(t,hs){
     re.fill(0);im.fill(0);vr.fill(0);vi.fill(0);for(const [r,i] of extra){r.fill(0);i.fill(0);}
     for(const q of modes){const f=q.phase-q.omega*t,a=q.a*hs,c=a*Math.cos(f),s=a*Math.sin(f);re[q.i]=re[q.j]=c;im[q.i]=s;im[q.j]=-s;vr[q.i]=vr[q.j]=q.omega*s;vi[q.i]=-q.omega*c;vi[q.j]=q.omega*c;
@@ -60,5 +67,5 @@ export function createSpectralBand({n=64,length=256,peak=42,width=0.6,heading=0.
     }
   }
   function sample(x,z,out,field=data){let u=x/length*n,v=z/length*n;const ix=Math.floor(u),iz=Math.floor(v);u-=ix;v-=iz;const wrap=q=>((q%n)+n)%n;const a=(wrap(iz)*n+wrap(ix))*4,b=(wrap(iz)*n+wrap(ix+1))*4,c=(wrap(iz+1)*n+wrap(ix))*4,d=(wrap(iz+1)*n+wrap(ix+1))*4;for(let k=0;k<4;k++)out[k]=(field[a+k]*(1-u)+field[b+k]*u)*(1-v)+(field[c+k]*(1-u)+field[d+k]*u)*v;return out;}
-  return {n,length,data,motion,derivatives,update,sample,get maxGradient(){return maxGradient;}};
+  return {n,length,data,motion,derivatives,update,sample,setPeak,get maxGradient(){return maxGradient;}};
 }

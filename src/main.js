@@ -258,8 +258,9 @@ let naturalWeather=false,weatherClock=0;
 const weatherSequence=["sunny","cloudy","rain","storm","rain","cloudy","fog","sunny"];
 let weatherIndex=1;
 $("wx").onchange = (e) => {naturalWeather=e.target.value==="auto";weatherClock=0;wxTgt=naturalWeather?WEATHER[weatherSequence[weatherIndex]]:WEATHER[e.target.value];envDirtyTimer=0;};
-const seaPresets={calm:[0.3,0.65,0.6,"sunny",0.5],moderate:[1.6,0.8,1.8,"cloudy",1],rough:[3.5,0.9,3.6,"rain",1.4],storm:[4.5,1,5.5,"storm",2]};
-$("seaPreset").onchange=e=>{const p=seaPresets[e.target.value];if(!p)return;[baseAmp,baseChop,baseBig]=p;windSpeed=p[4];naturalWeather=false;wxTgt=WEATHER[p[3]];$("wx").value=p[3];$("amp").value=baseAmp;$("chop").value=baseChop;$("big").value=baseBig;$("spd").value=windSpeed;};
+const seaPresets={calm:[0.3,0.65,0.6,"sunny",0.5,4,6,0.04],moderate:[1.6,0.8,1.8,"cloudy",1,7,9,0.04],rough:[2.2,0.85,5.0,"rain",1.4,10,12,0.018],storm:[3.2,0.95,7.0,"storm",2,12,15,0.012]};
+let windPeriod=7,swellPeriod=9,shortEnergy=0.04,targetWindPeriod=7,targetSwellPeriod=9,targetShortEnergy=0.04;
+$("seaPreset").onchange=e=>{const p=seaPresets[e.target.value];if(!p)return;[baseAmp,baseChop,baseBig]=p;windSpeed=p[4];targetWindPeriod=p[5];targetSwellPeriod=p[6];targetShortEnergy=p[7];naturalWeather=false;wxTgt=WEATHER[p[3]];$("wx").value=p[3];$("amp").value=baseAmp;$("chop").value=baseChop;$("big").value=baseBig;$("spd").value=windSpeed;};
 let seaAmp=baseAmp*WEATHER.cloudy[3],seaSwell=baseBig+WEATHER.cloudy[5],seaChop=baseChop;
 
 // ---- Resize ----
@@ -330,6 +331,8 @@ function frame(now) {
   ocean.uniforms.uRot.value.set(1, 0); // fixed wave headings preserve phase continuity
   const targetAmp=Math.max(0.05,baseAmp*wxNow[3]*(1+wob(0.09,0.047,0.131,1.3)*0.15*vari));
   const targetSwell=Math.max(0,baseBig+wxNow[5]);
+  windPeriod+=(targetWindPeriod-windPeriod)*(1-Math.exp(-dt*0.10));swellPeriod+=(targetSwellPeriod-swellPeriod)*(1-Math.exp(-dt*0.07));shortEnergy+=(targetShortEnergy-shortEnergy)*(1-Math.exp(-dt*0.10));
+  ocean.setSeaPeriods(windPeriod,swellPeriod,shortEnergy);
   seaAmp+=(targetAmp-seaAmp)*(1-Math.exp(-dt*0.12));
   seaSwell+=(targetSwell-seaSwell)*(1-Math.exp(-dt*0.06));
   seaChop+=(baseChop*wxNow[4]-seaChop)*(1-Math.exp(-dt*0.2));
@@ -435,7 +438,7 @@ function frame(now) {
       `${modeTag} · ${kts.toFixed(1)} kn · pitch ${(boat.state.pitch * 57.3).toFixed(1)}° · roll ${(boat.state.roll * 57.3).toFixed(1)}°${boat.state.deckWash>0.12?" · deck awash":""}`;
     const wx = Math.round(boat.state.worldX + boat.state.x);
     const wz = Math.round(boat.state.worldZ + boat.state.z);
-    $("pos").textContent = `Estimated Hs ${Math.hypot(seaAmp,seaSwell).toFixed(1)} m · drift ${wx} m, ${wz} m`;
+    $("pos").textContent = `Estimated Hs ${Math.hypot(seaAmp,seaSwell).toFixed(1)} m · swell ${swellPeriod.toFixed(1)} s · drift ${wx} m, ${wz} m`;
   }
   if (cnt === 45) {
     const avg = acc / cnt;
