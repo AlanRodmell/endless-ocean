@@ -49,6 +49,24 @@ $('lamp').onclick=()=>{lights=!lights;$('lamp').textContent='Lights: '+(lights?'
 $('home').onclick=()=>{returning=true;$('status').textContent='Ascending to surface';};
 $('save').onclick=()=>{try{localStorage.setItem('endless-deep-v1',JSON.stringify({seed,x:pos.x,y:pos.y,z:pos.z,yaw,found:[...found]}));$('status').textContent='Expedition saved';}catch{$('status').textContent='Save unavailable';}};
 $('scan').onclick=()=>{let best=null,range=Infinity;for(const f of features.values()){const d=Math.hypot(f.x-pos.x,f.y-pos.y,f.z-pos.z);if(d<range){range=d;best=f;}}if(!best||range>650){$('status').textContent='No returns within 650 m';return;}const bearing=(Math.atan2(best.x-pos.x,-(best.z-pos.z))*180/Math.PI+360)%360;if(range<25){found.add(best.id);$('status').textContent='Discovered: '+best.type;}else $('status').textContent='Return: '+Math.round(range)+' m · bearing '+Math.round(bearing)+'° · depth '+Math.round(-best.y)+' m';};
+
+// Lightweight ambient life and regulator bubbles; pooled geometry.
+const fishGeo=new THREE.SphereGeometry(1,10,6),fishMat=new THREE.MeshStandardMaterial({color:0x739da8,roughness:.55});
+const fish=new THREE.InstancedMesh(fishGeo,fishMat,72);fish.frustumCulled=false;scene.add(fish);
+const bubble=new THREE.InstancedMesh(new THREE.SphereGeometry(1,8,6),new THREE.MeshBasicMaterial({color:0xb9e8ef,transparent:true,opacity:.35,depthWrite:false}),48);bubble.frustumCulled=false;scene.add(bubble);
+const dummy=new THREE.Object3D(),bubbleState=Array.from({length:48},()=>({age:99,x:0,y:0,z:0}));let bubbleClock=0,bubbleIndex=0;
+let audioCtx=null,breathGain=null,breathFilter=null;
+function enableBreath(){if(audioCtx){audioCtx.resume();return;}const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;audioCtx=new AC();const buffer=audioCtx.createBuffer(1,audioCtx.sampleRate*2,audioCtx.sampleRate),data=buffer.getChannelData(0);for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1;const source=audioCtx.createBufferSource();source.buffer=buffer;source.loop=true;breathFilter=audioCtx.createBiquadFilter();breathFilter.type='bandpass';breathFilter.frequency.value=550;breathGain=audioCtx.createGain();breathGain.gain.value=0;source.connect(breathFilter).connect(breathGain).connect(audioCtx.destination);source.start();}
+let soundEnabled=false;const soundButton=document.createElement('button');soundButton.textContent='Sound: off';document.getElementById('actions').prepend(soundButton);soundButton.onclick=()=>{soundEnabled=!soundEnabled;if(soundEnabled)enableBreath();soundButton.textContent='Sound: '+(soundEnabled?'on':'off');};
+function atmosphere(dt,t,under,depth){
+ fish.visible=under&&depth<900;bubble.visible=under;
+ if(breathGain){const phase=(Math.sin(t*1.5)+1)*.5;breathGain.gain.setTargetAtTime(under&&soundEnabled&&!document.hidden ? .045*phase : 0,audioCtx.currentTime,.15);breathFilter.frequency.setTargetAtTime(350+phase*650,audioCtx.currentTime,.2);}
+ if(!under){for(const b of bubbleState)b.age=99;return;}
+ bubbleClock+=dt;if(bubbleClock>.11&&Math.sin(t*1.5)>0){bubbleClock=0;const b=bubbleState[bubbleIndex++%48];b.age=0;b.x=pos.x+forward.x*.35;b.y=pos.y-.25;b.z=pos.z+forward.z*.35;}
+ for(let i=0;i<48;i++){const b=bubbleState[i];b.age+=dt;b.y+=dt*.65;dummy.position.set(b.x+Math.sin(b.age*3+i)*.07,b.y,b.z);dummy.rotation.set(0,0,0);dummy.scale.setScalar(b.age<5?.025+b.age*.012:0);dummy.updateMatrix();bubble.setMatrixAt(i,dummy.matrix);}bubble.instanceMatrix.needsUpdate=true;
+ if(fish.visible){const cx=Math.floor(pos.x/100),cz=Math.floor(pos.z/100);for(let i=0;i<72;i++){const group=Math.floor(i/12),a=t*.22+group*1.7+i*.13,x=(cx+.5)*100+Math.cos(a)*22+Math.sin(i*7)*4,z=(cz+.5)*100+Math.sin(a)*22+Math.cos(i*9)*4,y=Math.max(floorHeight(x,z,seed)+3,-25-group*65+Math.sin(a+i)*3);dummy.position.set(x,y,z);dummy.rotation.set(0,-a,0);dummy.scale.set(.18,.12,.48);dummy.updateMatrix();fish.setMatrixAt(i,dummy.matrix);}fish.instanceMatrix.needsUpdate=true;}
+}
+
 function resize(){renderer.setSize(innerWidth,innerHeight,false);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();}addEventListener('resize',resize);resize();
 let last=performance.now(),clock=0;const forward=new THREE.Vector3(),right=new THREE.Vector3(),velocity=new THREE.Vector3(),desired=new THREE.Vector3(),look=new THREE.Vector3(),waterColor=new THREE.Color();
 function frame(now){requestAnimationFrame(frame);const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;clock+=dt;
@@ -57,5 +75,6 @@ ocean.updateWaves(dt,pos.x,pos.z);const surface=ocean.getWaveHeight(pos.x,pos.z)
 stream();camera.position.copy(pos);camera.position.y+=Math.sin(clock*1.5)*.025;look.copy(camera.position).add(forward);camera.lookAt(look);rig.position.y=Math.sin(clock*2.4)*.018;rig.rotation.z=Math.sin(clock*1.2)*.018;dust.position.set(Math.floor(pos.x/12)*12,Math.floor(pos.y/12)*12,Math.floor(pos.z/12)*12);
 const depth=Math.max(0,surface-pos.y),cameraDepth=Math.max(0,ocean.getWaveHeight(camera.position.x,camera.position.z)-camera.position.y),under=cameraDepth>.1;
 ocean.dome.visible=!under;scene.fog=under?fog:null;waterColor.setRGB(.012*Math.exp(-cameraDepth/180),.16*Math.exp(-cameraDepth/210)+.003,.24*Math.exp(-cameraDepth/260)+.008);scene.background=under?waterColor:null;fog.color.copy(waterColor);fog.density=.012+Math.min(.028,cameraDepth/18000);ambient.intensity=under?1.3*Math.exp(-cameraDepth/100)+.035:1.4;sun.intensity=under?2*Math.exp(-cameraDepth/65):2;rig.visible=under;dust.visible=under;lamp.visible=under&&lights;lamp.position.copy(pos).addScaledVector(right,.35).addScaledVector(forward,.35);lamp.target.position.copy(pos).addScaledVector(forward,30);
+atmosphere(dt,clock,under,depth);
 $('readout').textContent=Math.round(depth)+' m · '+zone(depth)+' · clearance '+Math.round(pos.y-bottom)+' m · heading '+Math.round((yaw*180/Math.PI%360+360)%360)+'° · '+found.size+' discoveries';renderer.render(scene,camera);}
 requestAnimationFrame(frame);
