@@ -501,65 +501,169 @@ void main() {
     col += uLampCol * lSpec * atten;
   }
 
-  // Whitecap foam + lingering trailing foam
+  // ---- 3-Tier Lacy Ocean & Hull Foam ----
   float z = vJ;
   float zTrail = vTrailJ;
   float fn = noise(p * 1.3 + vec2(3.0, uTime * 0.08)) * 0.6 + noise(p * 3.1 - uTime * 0.16) * 0.4;
-  float crestFoam = smoothstep(0.22, 0.52, z + (fn - 0.5) * 0.08);
-  // Break the smooth foam edge into elongated, wind-aligned wet streaks.
-  vec2 foamP=vec2(dot(p,uWind),dot(p,vec2(-uWind.y,uWind.x)));
-  vec2 foamWarp=vec2(noise(p*.45),noise(p*.53+13.0))-.5;
-  float streak=fbm2((foamP+foamWarp*1.4)*vec2(0.85,2.6)-vec2(uTime*0.21,0.0));
-  crestFoam*=mix(1.0,mix(0.42,1.0,smoothstep(0.28,0.68,streak)),uWetness);
-  float crestRidges=smoothstep(0.28,0.5,z)*smoothstep(0.28,0.62,fn);
-  crestFoam=max(crestFoam,crestRidges*0.9);
-  float trailFoam = smoothstep(0.26, 0.56, zTrail + (fn - 0.5) * 0.08) * 0.42;
-  float lace=fbm2(p*2.8-uWind*uTime*0.14);
-  // Cellular foam boundaries: nearest and second-nearest random cell sites.
-  vec2 cellP=p*2.3+foamWarp*.8-uWind*uTime*.10;
-  vec2 cell=floor(cellP),local=fract(cellP);float d1=10.0,d2=10.0;
-  if(uOpticsQuality>.5 && uFoamDetail>.01 && dist<100.0){for(int iy=-1;iy<=1;iy++){for(int ix=-1;ix<=1;ix++){vec2 off=vec2(float(ix),float(iy));vec2 site=off+vec2(hash(cell+off),hash(cell+off+17.3))-.0;float d=length(site-local);if(d<d1){d2=d1;d1=d;}else{d2=min(d2,d);}}}}
-  float cellEdge=1.0-smoothstep(.025,.16,d2-d1);
-  float cellFade=(1.0-smoothstep(35.0,100.0,dist))*uFoamDetail*step(.5,uOpticsQuality);
-  lace=mix(lace,clamp(lace*.55+cellEdge*.65,0.0,1.0),cellFade);
-  float foam = max(crestFoam, trailFoam*mix(0.3,1.0,smoothstep(0.3,0.65,lace))) * (1.0 - smoothstep(220.0, 580.0, dist) * 0.55);
-  if(dist<160.0){for(int i=0;i<32;i++){vec4 fp=uFoamPatches[i];if(fp.w>0.0){float d=length(vWorld.xz-fp.xy);float mask=(1.0-smoothstep(fp.z*0.25,fp.z,d))*fp.w;foam=max(foam,mask*smoothstep(0.32,0.68,lace)*0.65);}}}
-  vec3 foamCol = mix(vec3(0.48,0.62,0.68),vec3(0.94,0.97,0.98),clamp(fn*0.65+crestFoam*0.5,0.0,1.0)) * (0.06 + 0.85 * dy * (0.5 + 0.5 * max(L.y, 0.0)))+vec3(0.2,0.27,0.4)*uFlash;
-  // Thin wet foam keeps a reflective film; dense aerated foam remains diffuse.
-  float foamCoverage=clamp(foam,0.0,1.0);
-  foamCoverage*=mix(1.0,.48+.52*lace,cellFade*(1.0-crestFoam*.65));
-  float wetFilm=foamCoverage*(1.0-foamCoverage)*uWetness;
-  vec3 wetFoam=mix(foamCol,col,wetFilm*1.25);
-  col = mix(col, wetFoam, foamCoverage * 0.9);
+  vec2 foamP = vec2(dot(p, uWind), dot(p, crossWind));
+  vec2 foamWarp = vec2(noise(p * 0.45 + uTime * 0.03), noise(p * 0.53 + 13.0 - uTime * 0.025)) - 0.5;
+  vec2 patchWarp = (vec2(noise(p * 0.85 + 4.1), noise(p * 0.92 + 19.7)) - 0.5) * 1.45;
+  float streak = fbm2((foamP + foamWarp * 1.6) * vec2(0.55, 2.8) - vec2(uTime * 0.22, 0.0));
 
-  // Hull waterline foam & wake
-  float bfoam = 0.0;
-  if (dot(bp, bp) < 4200.0) {
-    float m = length(vec2(bl.x / max(halfBeam + 0.25, 0.6), bl.y / (uBoatHull.y + 0.45)));
-    float ringW = 1.28 + uBoat.w * 0.48;
-    float contact=1.0-smoothstep(0.15,1.5,abs(vWorld.y-uBoatHull.z));
-    bfoam = smoothstep(0.78, 0.94, m) * (1.0 - smoothstep(1.02, ringW, m)) * (0.25 + 0.75 * fn) * contact * (0.18+0.5*uBoatMotion.x+uBoat.w*0.5);
-    float aft=max(0.0,bl.y-uBoatHull.y);
-    float wakeEdge=abs(abs(bl.x)-(uBoatHull.x*0.5+aft*0.35));
-    float wakeV=(1.0-smoothstep(0.15,1.4+aft*0.035,wakeEdge))*smoothstep(0.0,3.0,aft)*(1.0-smoothstep(12.0,55.0,aft))*uBoatMotion.y;
-    bfoam=max(bfoam,wakeV*fn*0.55);
-    for (int i = 0; i < 24; i++) {
-      vec3 w = uWake[i];
-      if (w.z > 0.01) {
-        float dd = length(vWorld.xz - w.xy);
-        float rad = 1.0 + (1.0 - w.z) * 3.8;
-        bfoam = max(bfoam, (1.0-smoothstep(rad * 0.42, rad, dd)) * w.z * (0.35 + 0.65 * fn) * 0.88);
+  // Multi-scale lacy web: macro Voronoi boundaries + fine anti-aliased bubble filaments
+  float lace = fbm2(p * 2.8 - uWind * uTime * 0.14);
+  vec2 cellP = p * 2.6 + foamWarp * 0.9 - uWind * uTime * 0.10;
+  vec2 cell = floor(cellP), local = fract(cellP);
+  float d1 = 10.0, d2 = 10.0;
+  if (uOpticsQuality > 0.5 && uFoamDetail > 0.01 && dist < 100.0) {
+    for (int iy = -1; iy <= 1; iy++) {
+      for (int ix = -1; ix <= 1; ix++) {
+        vec2 off = vec2(float(ix), float(iy));
+        vec2 site = off + vec2(hash(cell + off), hash(cell + off + 17.3));
+        float d = length(site - local);
+        if (d < d1) { d2 = d1; d1 = d; } else { d2 = min(d2, d); }
       }
     }
   }
-  // Immediate contact froth and detached foam parcels carried by the water.
-  if(dot(bp,bp)<3600.0){
-    float bubbles=smoothstep(.25,.72,fbm2(p*4.5+uTime*.12));
-    for(int i=0;i<16;i++){vec4 f=uHullFroth[i];if(f.w>.01){float r=length(vWorld.xz-f.xy);float a=(1.0-smoothstep(f.z*.32,f.z,r))*f.w*(.72+.28*bubbles);bfoam=1.0-(1.0-bfoam)*(1.0-clamp(a,0.0,1.0));}}
-    for(int i=0;i<48;i++){vec4 f=uHullFoam[i];if(f.w>.01){float r=length(vWorld.xz-f.xy);float a=(1.0-smoothstep(f.z*.28,f.z,r))*f.w*(.45+.55*bubbles);bfoam=1.0-(1.0-bfoam)*(1.0-clamp(a,0.0,1.0));}}
+  float cellEdge = 1.0 - smoothstep(0.02, 0.15, d2 - d1);
+  float cellFade = (1.0 - smoothstep(32.0, 96.0, dist)) * uFoamDetail * step(0.5, uOpticsQuality);
+  float fineFade = (1.0 - smoothstep(16.0, 72.0, dist)) * uFoamDetail;
+  float fineNoise = fbm2(p * 6.8 + foamWarp * 1.4 - uWind * uTime * 0.16);
+  float fineRidge = 1.0 - abs(noise(p * 11.5 - uWind * uTime * 0.24) * 2.0 - 1.0);
+  float fineWeb = mix(lace, clamp(fineNoise * 0.58 + fineRidge * fineRidge * 0.55, 0.0, 1.0), fineFade);
+  float web = mix(fineWeb, clamp(fineWeb * 0.52 + cellEdge * 0.68, 0.0, 1.0), cellFade);
+
+  // Breaking wave crests, lingering trails & wind-aligned Langmuir streaks
+  float distFade = 1.0 - smoothstep(220.0, 580.0, dist) * 0.55;
+  float crestFoam = smoothstep(0.21, 0.50, z + (fn - 0.5) * 0.09);
+  crestFoam *= mix(1.0, mix(0.45, 1.0, smoothstep(0.26, 0.68, streak)), uWetness);
+  float crestRidges = smoothstep(0.26, 0.48, z) * smoothstep(0.26, 0.64, fn);
+  crestFoam = max(crestFoam, crestRidges * 0.92);
+
+  float trailRaw = smoothstep(0.22, 0.55, zTrail + (fn - 0.5) * 0.08);
+  float trailFoam = trailRaw * smoothstep(0.28, 0.70, web) * 0.48;
+
+  // Langmuir windrows in stronger winds / storms
+  float windRowStrength = smoothstep(0.95, 2.2, uWindStrength + uStormMix * 0.85) * (1.0 - smoothstep(140.0, 420.0, dist));
+  float windRowBand = smoothstep(0.64, 0.88, fbm2((foamP + foamWarp * 2.6) * vec2(0.085, 0.72) - vec2(uTime * 0.08, 0.0)));
+  float langmuir = windRowBand * smoothstep(0.32, 0.74, web) * windRowStrength * 0.34;
+
+  // Submerged aeration veil (wider & softer than surface whitecaps)
+  float subFoam = max(
+    smoothstep(0.10, 0.44, z + (fn - 0.5) * 0.06) * 0.72,
+    max(trailRaw * 0.52, windRowBand * windRowStrength * 0.28)
+  ) * distFade;
+  float surfFoam = max(crestFoam, max(trailFoam, langmuir)) * distFade;
+
+  // Drifting breaking-crest foam patches (domain-warped + age-eroded lace, no circular discs)
+  if (dist < 160.0) {
+    for (int i = 0; i < 32; i++) {
+      vec4 fp = uFoamPatches[i];
+      if (fp.w > 0.0) {
+        vec2 dv = (vWorld.xz - fp.xy) + patchWarp * (0.42 * fp.z);
+        float d = length(dv);
+        float radial = 1.0 - smoothstep(fp.z * 0.22, fp.z, d);
+        float erode = smoothstep(mix(0.66, 0.16, fp.w), mix(0.88, 0.56, fp.w), web);
+        subFoam = max(subFoam, radial * fp.w * 0.55);
+        surfFoam = max(surfFoam, radial * fp.w * erode * 0.78);
+      }
+    }
   }
-  vec3 contactWhite=mix(foamCol,vec3(.83,.91,.94)*(.12+.88*dy),.48);
-  col = mix(col, contactWhite, clamp(bfoam, 0.0, 1.0) * .98*mix(1.0,.75+.25*lace,cellFade));
+
+  // Hull waterline foam, Kelvin wake & detached frothy parcels
+  float hullSub = 0.0;
+  float hullSurf = 0.0;
+  if (dot(bp, bp) < 4200.0) {
+    float m = length(vec2(bl.x / max(halfBeam + 0.25, 0.6), bl.y / (uBoatHull.y + 0.45)));
+    float ringW = 1.32 + uBoat.w * 0.52;
+    float contact = 1.0 - smoothstep(0.15, 1.55, abs(vWorld.y - uBoatHull.z));
+    float ringEnv = smoothstep(0.76, 0.94, m) * (1.0 - smoothstep(1.02, ringW, m)) * contact * (0.20 + 0.52 * uBoatMotion.x + uBoat.w * 0.55);
+    hullSub = max(hullSub, ringEnv * 0.85);
+    hullSurf = max(hullSurf, ringEnv * (0.30 + 0.70 * web));
+
+    float aft = max(0.0, bl.y - uBoatHull.y);
+    float wakeEdge = abs(abs(bl.x) - (uBoatHull.x * 0.5 + aft * 0.35));
+    float wakeV = (1.0 - smoothstep(0.15, 1.55 + aft * 0.04, wakeEdge)) * smoothstep(0.0, 3.0, aft) * (1.0 - smoothstep(12.0, 58.0, aft)) * uBoatMotion.y;
+    hullSub = max(hullSub, wakeV * 0.65);
+    hullSurf = max(hullSurf, wakeV * smoothstep(0.24, 0.72, web) * 0.62);
+
+    for (int i = 0; i < 24; i++) {
+      vec3 w = uWake[i];
+      if (w.z > 0.01) {
+        float rad = 1.05 + (1.0 - w.z) * 4.0;
+        vec2 dv = (vWorld.xz - w.xy) + patchWarp * (0.40 * rad);
+        float dd = length(dv);
+        float radial = (1.0 - smoothstep(rad * 0.30, rad, dd)) * w.z;
+        float erode = smoothstep(mix(0.64, 0.14, w.z), mix(0.86, 0.52, w.z), web);
+        hullSub = max(hullSub, radial * 0.75);
+        hullSurf = max(hullSurf, radial * erode * 0.92);
+      }
+    }
+  }
+  if (dot(bp, bp) < 3600.0) {
+    float bubbles = smoothstep(0.20, 0.74, web);
+    for (int i = 0; i < 16; i++) {
+      vec4 f = uHullFroth[i];
+      if (f.w > 0.01) {
+        vec2 dv = (vWorld.xz - f.xy) + patchWarp * (0.34 * f.z);
+        float r = length(dv);
+        float radial = (1.0 - smoothstep(f.z * 0.24, f.z, r)) * f.w;
+        float core = smoothstep(f.z * 0.62, f.z * 0.18, r) * f.w;
+        float aSurf = clamp(radial * (0.42 + 0.58 * bubbles) + core * 0.35, 0.0, 1.0);
+        hullSub = 1.0 - (1.0 - hullSub) * (1.0 - clamp(radial * 0.85, 0.0, 1.0));
+        hullSurf = 1.0 - (1.0 - hullSurf) * (1.0 - aSurf);
+      }
+    }
+    for (int i = 0; i < 48; i++) {
+      vec4 f = uHullFoam[i];
+      if (f.w > 0.01) {
+        vec2 dv = (vWorld.xz - f.xy) + patchWarp * (0.42 * f.z);
+        float r = length(dv);
+        float radial = (1.0 - smoothstep(f.z * 0.22, f.z, r)) * f.w;
+        float erode = smoothstep(mix(0.66, 0.16, f.w), mix(0.88, 0.58, f.w), web);
+        hullSub = 1.0 - (1.0 - hullSub) * (1.0 - clamp(radial * 0.62, 0.0, 1.0));
+        hullSurf = 1.0 - (1.0 - hullSurf) * (1.0 - clamp(radial * erode * 0.95, 0.0, 1.0));
+      }
+    }
+  }
+
+  // Tier 1: Submerged turquoise bubble veil (sits beneath water Fresnel specular)
+  float totalSub = clamp(max(subFoam, hullSub), 0.0, 1.0);
+  vec3 subTint = vec3(0.055, 0.31, 0.35) * (0.14 + 0.86 * dy) * mix(0.65, 1.0, maskShadow);
+  if (lDist < 42.0 && dot(uLampCol, uLampCol) > 0.0001) {
+    float subAtten = 1.0 / (1.0 + lDist * lDist * 0.045);
+    subTint += uLampCol * vec3(0.35, 0.62, 0.58) * subAtten * 0.32;
+  }
+  col = mix(col, subTint, totalSub * 0.52 * (1.0 - fres * 0.65));
+
+  // Tier 2 & 3: Directionally lit lacy filaments & dense aerated whitecaps/froth
+  float foamNdl = clamp(dot(macroN, L), 0.0, 1.0);
+  float foamHemi = clamp(macroN.y * 0.5 + 0.5, 0.0, 1.0);
+  vec3 foamAmbient = mix(vec3(0.05, 0.08, 0.11), vec3(0.42, 0.50, 0.56), dy) * (0.65 + 0.35 * foamHemi);
+  vec3 foamDirect = sc * (0.28 + 0.72 * foamNdl) * maskShadow * 0.62;
+  vec3 foamLit = foamAmbient + foamDirect + vec3(0.20, 0.27, 0.40) * uFlash;
+  if (lDist < 42.0 && dot(uLampCol, uLampCol) > 0.0001) {
+    vec3 lDirF = toLamp / max(lDist, 0.01);
+    float fAtten = 1.0 / (1.0 + lDist * lDist * 0.045);
+    foamLit += uLampCol * (0.22 + 0.78 * max(dot(macroN, lDirF), 0.0)) * fAtten * 0.95;
+  }
+  // Subtle micro-relief contrast between airy bubble crests and thinner wet pores
+  float thickness = clamp(max(surfFoam, hullSurf), 0.0, 1.0);
+  vec3 foamAlbedo = mix(vec3(0.74, 0.86, 0.89), vec3(0.97, 0.99, 1.0), clamp(thickness * 0.65 + fineWeb * 0.35, 0.0, 1.0));
+  vec3 foamCol = foamAlbedo * foamLit;
+
+  // Open ocean foam: lacy coverage with glossy wet film on thin areas
+  float oceanCov = clamp(surfFoam, 0.0, 1.0);
+  oceanCov *= mix(1.0, 0.42 + 0.58 * web, cellFade * (1.0 - crestFoam * 0.65));
+  float wetFilm = oceanCov * (1.0 - oceanCov) * uWetness;
+  vec3 wetOceanFoam = mix(foamCol, col, wetFilm * 1.15);
+  col = mix(col, wetOceanFoam, oceanCov * 0.92);
+
+  // Hull froth & wake: denser bright aerated core with lacy edges
+  float hullCov = clamp(hullSurf, 0.0, 1.0);
+  vec3 hullFoamCol = mix(foamCol, foamAlbedo * (foamLit * 1.08 + vec3(0.04, 0.06, 0.07) * dy), 0.42);
+  float hullWet = hullCov * (1.0 - hullCov) * uWetness * 0.7;
+  col = mix(col, mix(hullFoamCol, col, hullWet), hullCov * 0.96 * mix(1.0, 0.76 + 0.24 * web, cellFade));
 
   // Horizon fog matching boat & sky
   vec3 rd = -V;

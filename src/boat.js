@@ -49,39 +49,145 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
   scene.add(root);
 
   // ---- Bow Spray & Exhaust Smoke Particles (pool-based, zero GC) ----
-  const SPRAY_N = 1800;
+  const SPRAY_N = 2200;
   const sprayPos = new Float32Array(SPRAY_N * 3);
   const sprayVel = new Float32Array(SPRAY_N * 3);
   const sprayLife = new Float32Array(SPRAY_N);
+  const sprayMaxLife = new Float32Array(SPRAY_N);
+  const sprayAlpha = new Float32Array(SPRAY_N);
+  const spraySize = new Float32Array(SPRAY_N);
+  const spraySeed = new Float32Array(SPRAY_N);
+  const sprayKind = new Float32Array(SPRAY_N);
   const sprayGeo = new THREE.BufferGeometry();
   sprayGeo.setAttribute("position", new THREE.BufferAttribute(sprayPos, 3));
-  const sprayAlpha=new Float32Array(SPRAY_N),spraySize=new Float32Array(SPRAY_N);
-  sprayGeo.setAttribute("aAlpha",new THREE.BufferAttribute(sprayAlpha,1));sprayGeo.setAttribute("aSize",new THREE.BufferAttribute(spraySize,1));
+  sprayGeo.setAttribute("aAlpha", new THREE.BufferAttribute(sprayAlpha, 1));
+  sprayGeo.setAttribute("aSize", new THREE.BufferAttribute(spraySize, 1));
+  sprayGeo.setAttribute("aSeed", new THREE.BufferAttribute(spraySeed, 1));
+  sprayGeo.setAttribute("aKind", new THREE.BufferAttribute(sprayKind, 1));
   const sprayPoints = new THREE.Points(
     sprayGeo,
     new THREE.ShaderMaterial({
-      uniforms:{uTint:{value:new THREE.Color(0xd9eef7)},uLight:{value:1},uPixelScale:{value:350}},
-      transparent:true,depthWrite:false,
-      vertexShader:`attribute float aAlpha,aSize;uniform float uPixelScale;varying float vAlpha,vSize;
-      void main(){vec4 mv=modelViewMatrix*vec4(position,1.0);gl_Position=projectionMatrix*mv;gl_PointSize=clamp(aSize*uPixelScale/max(1.0,-mv.z),1.0,26.0);vAlpha=aAlpha;vSize=aSize;}`,
-      fragmentShader:`uniform vec3 uTint;uniform float uLight;varying float vAlpha,vSize;void main(){vec2 q=gl_PointCoord-.5;float r=length(q)*2.0;float mist=smoothstep(.22,.75,vSize);float a=exp(-r*r*4.0)*(1.0-smoothstep(.75,1.0,r))*vAlpha;float shine=pow(max(0.0,1.0-length(q+vec2(.15,.17))*3.0),3.0);a*=mix(1.0,.48,mist);if(a<.008)discard;gl_FragColor=vec4(uTint*uLight*(.8+.5*shine),a);}`,
+      uniforms: {
+        uTint: { value: new THREE.Color(0xdcf0f8) },
+        uLight: { value: 1 },
+        uPixelScale: { value: 350 },
+        uSunDir: { value: new THREE.Vector3(0.4, 0.5, 0.7) },
+        uSunCol: { value: new THREE.Color(1, 0.95, 0.88) },
+        uLampPos: { value: new THREE.Vector3() },
+        uLampCol: { value: new THREE.Vector3() },
+        uFlash: { value: 0 },
+      },
+      transparent: true,
+      depthWrite: false,
+      vertexShader: `
+        attribute float aAlpha, aSize, aSeed, aKind;
+        uniform float uPixelScale;
+        varying float vAlpha, vSeed, vKind;
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vec4 mv = viewMatrix * wp;
+          gl_Position = projectionMatrix * mv;
+          float maxPx = mix(11.0, 128.0, aKind);
+          float minPx = mix(1.5, 2.5, aKind);
+          gl_PointSize = clamp(aSize * uPixelScale / max(1.0, -mv.z), minPx, maxPx);
+          vAlpha = aAlpha;
+          vSeed = aSeed;
+          vKind = aKind;
+          vWorldPos = wp.xyz;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uTint, uSunDir, uSunCol, uLampPos, uLampCol;
+        uniform float uLight, uFlash;
+        varying float vAlpha, vSeed, vKind;
+        varying vec3 vWorldPos;
+
+        float pHash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
+        float pNoise(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(pHash(i), pHash(i + vec2(1.0, 0.0)), f.x),
+            mix(pHash(i + vec2(0.0, 1.0)), pHash(i + vec2(1.0, 1.0)), f.x),
+            f.y
+          );
+        }
+        float pFbm(vec2 p) {
+          return pNoise(p) * 0.62 + pNoise(p * 2.15 + 5.3) * 0.38;
+        }
+
+        void main() {
+          if (vAlpha < 0.005) discard;
+          vec2 q = gl_PointCoord - 0.5;
+          float cs = cos(vSeed), sn = sin(vSeed);
+          vec2 rq = vec2(cs * q.x - sn * q.y, sn * q.x + cs * q.y);
+
+          float a = 0.0;
+          float glint = 0.0;
+          if (vKind < 0.5) {
+            // Crisp ballistic water droplet with subtle vertical stretch and specular glint
+            vec2 dq = vec2(rq.x * 1.18, rq.y * 0.88);
+            float r = length(dq) * 2.0;
+            a = (1.0 - smoothstep(0.45, 0.96, r)) * vAlpha;
+            glint = pow(max(0.0, 1.0 - length(q + vec2(0.14, 0.16)) * 3.4), 3.0);
+          } else {
+            // Volumetric irregular wispy mist cloud (no circular Gaussian dot)
+            vec2 off = vec2(vSeed * 3.1, vSeed * 1.7);
+            float w1 = pFbm(rq * 3.6 + off);
+            float w2 = pNoise(rq * 6.8 - off * 0.7);
+            float r = length(rq * vec2(0.92, 1.12)) * 2.0;
+            float warpedR = r + (w1 - 0.5) * 0.52;
+            float cloud = (1.0 - smoothstep(0.18, 0.98, warpedR)) * (0.48 + 0.52 * w1) * (0.72 + 0.28 * w2);
+            a = cloud * vAlpha * 0.46;
+            glint = w1 * 0.18;
+          }
+          if (a < 0.006) discard;
+
+          // Physical lighting: sky ambient + Mie forward sun backlighting + boat deck lamp
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          float fwd = pow(max(0.0, dot(-V, normalize(uSunDir))), 3.5);
+          vec3 lit = uTint * uLight * (0.72 + 0.32 * glint)
+                   + uSunCol * (fwd * mix(0.65, 0.48, vKind) + glint * 0.55 * mix(1.0, 0.2, vKind))
+                   + vec3(0.18, 0.25, 0.38) * uFlash;
+
+          vec3 toLamp = uLampPos - vWorldPos;
+          float lDist = length(toLamp);
+          if (lDist < 34.0 && dot(uLampCol, uLampCol) > 0.0001) {
+            float atten = 1.0 / (1.0 + lDist * lDist * 0.055);
+            lit += uLampCol * atten * mix(0.85, 0.65, vKind);
+          }
+
+          gl_FragColor = vec4(lit, a);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
     }),
   );
   sprayPoints.frustumCulled = false;
   scene.add(sprayPoints);
 
   let sprayCursor = 0;
-  function emitSpray(x, y, z, vx, vy, vz, life = 1.0) {
+  function emitSpray(x, y, z, vx, vy, vz, life = 1.0, kind = -1) {
     const i = sprayCursor;
     sprayCursor = (sprayCursor + 1) % SPRAY_N;
+    const isMist = kind < 0 ? (Math.random() < 0.34 ? 1 : 0) : (kind > 0.5 ? 1 : 0);
+    const totalLife = isMist ? life * (1.05 + Math.random() * 0.45) : life * (0.75 + Math.random() * 0.35);
     sprayPos[i * 3] = x;
     sprayPos[i * 3 + 1] = y;
     sprayPos[i * 3 + 2] = z;
     sprayVel[i * 3] = vx;
     sprayVel[i * 3 + 1] = vy;
     sprayVel[i * 3 + 2] = vz;
-    sprayLife[i] = life;
-    spraySize[i]=Math.random()<.26?.38+Math.random()*.42:.055+Math.random()*.19;sprayAlpha[i]=0.55;
+    sprayLife[i] = totalLife;
+    sprayMaxLife[i] = totalLife;
+    sprayKind[i] = isMist;
+    spraySeed[i] = Math.random() * Math.PI * 2;
+    spraySize[i] = isMist ? (0.58 + Math.random() * 0.72) : (0.045 + Math.random() * 0.11);
+    sprayAlpha[i] = 0.01;
   }
 
   const SMOKE_N = 36;
@@ -516,27 +622,35 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
 
       const bowSurface=ocean.getWaveHeight(bowX,bowZ);
       for (let i = 0; i < count; i++) {
-        // Fan sheets outward from both port and starboard bow flares
+        // Fan sheets outward from both port and starboard bow flares:
+        // mix coherent mist sheets (kind=1) with faster ballistic droplet arcs (kind=0)
         const side = i % 2 === 0 ? 1 : -1;
-        const spread = 0.5 + Math.random() * 1.1;
+        const isMist = i % 3 === 0 ? 1 : 0;
         const along = (Math.random() - 0.35) * 3.8;
+        const outSpd = isMist
+          ? (1.9 + Math.random() * 2.8 * s.slam)
+          : (2.8 + Math.random() * 4.6 * s.slam);
+        const upSpd = isMist
+          ? (1.8 + Math.random() * 3.4 * s.slam)
+          : (3.2 + Math.random() * 5.6 * s.slam);
         emitSpray(
           bowX + cs * side * (1.2 + Math.random() * 0.8) + sn * along,
-          bowSurface+0.15+Math.random()*0.35,
+          bowSurface + 0.15 + Math.random() * 0.35,
           bowZ - sn * side * (1.2 + Math.random() * 0.8) + cs * along,
-          s.vx * 0.35 + cs * side * (2.6 + Math.random() * 4.2 * s.slam) + windX * 1.2,
-          2.8 + Math.random() * 5.2 * s.slam,
-          s.vz * 0.35 - sn * side * (2.6 + Math.random() * 4.2 * s.slam) + windZ * 1.2,
-          0.75 + Math.random() * 0.55,
+          s.vx * 0.35 + cs * side * outSpd + windX * (isMist ? 1.6 : 1.1),
+          upSpd,
+          s.vz * 0.35 - sn * side * outSpd + windZ * (isMist ? 1.6 : 1.1),
+          isMist ? (0.95 + Math.random() * 0.65) : (0.7 + Math.random() * 0.5),
+          isMist,
         );
       }
     }
 
-    // Wind tears droplets from compressed wave crests near the vessel.
+    // Wind tears droplets & mist spindrift from compressed wave crests near the vessel.
     const stormSpray=ocean.uniforms.uStormMix.value;
     spindriftBudget=Math.min(24,spindriftBudget+Math.max(0,windStrength-1.1)*dt*(25+stormSpray*65));
     while(spindriftBudget>=1){spindriftBudget--;const angle=Math.random()*Math.PI*2,r=6+Math.random()*32,x=s.x+Math.cos(angle)*r,z=s.z+Math.sin(angle)*r;const f=ocean.sampleWaveField(x,z,washSample,2);
-      if(f.compression>(.22-stormSpray*.12)){const count=1+Math.floor(stormSpray*4);for(let j=0;j<count;j++)emitSpray(x+(Math.random()-.5)*1.4,f.h+.12,z+(Math.random()-.5)*1.4,f.vx+windX*(2.2+stormSpray*2),.7+Math.random()*(1.5+stormSpray*2.5),f.vz+windZ*(2.2+stormSpray*2),.6+Math.random()*.9);}}
+      if(f.compression>(.22-stormSpray*.12)){const count=1+Math.floor(stormSpray*4);for(let j=0;j<count;j++){const isMist=j===0&&Math.random()<0.55?1:0;emitSpray(x+(Math.random()-.5)*1.4,f.h+.12,z+(Math.random()-.5)*1.4,f.vx+windX*(2.2+stormSpray*2.2),.7+Math.random()*(1.5+stormSpray*2.5),f.vz+windZ*(2.2+stormSpray*2.2),.65+Math.random()*.95,isMist);}}}
     // Sample the actual outside waterline against the tilted aft deck.
     deckClock+=dt;
     if(deckClock>=0.12){const elapsed=deckClock;deckClock=0;let wash=0;
@@ -549,26 +663,67 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
       s.deckWash+=(wash-s.deckWash)*(1-Math.exp(-elapsed*(wash>s.deckWash?5:0.45)));
       mats.deckPlanks.roughness=Math.max(0.35,deckBaseRoughness()-s.deckWash*0.45);
     }
-    sprayPoints.material.uniforms.uLight.value=0.18+dayFactor*0.82;
+
+    // Update spray lighting uniforms (sun/moon backlighting, sky ambient, boat deck lamp, lightning)
+    const spU = sprayPoints.material.uniforms;
+    const cloudDim = 1 - 0.35 * THREE.MathUtils.smoothstep(ocean.uniforms.uCloud.value, 0.4, 1.0);
+    spU.uLight.value = (0.14 + dayFactor * 0.86) * cloudDim;
+    const sunUp = ocean.uniforms.uSun.value.y > -0.04;
+    spU.uSunDir.value.copy(sunUp ? ocean.uniforms.uSun.value : ocean.uniforms.uMoon.value).normalize();
+    if (sunUp) {
+      const warm = THREE.MathUtils.smoothstep(ocean.uniforms.uSun.value.y, 0.0, 0.25);
+      spU.uSunCol.value.setRGB(
+        THREE.MathUtils.lerp(1.15, 0.95, warm) * dayFactor * cloudDim,
+        THREE.MathUtils.lerp(0.62, 0.92, warm) * dayFactor * cloudDim,
+        THREE.MathUtils.lerp(0.32, 0.88, warm) * dayFactor * cloudDim,
+      );
+    } else {
+      spU.uSunCol.value.setRGB(0.16, 0.22, 0.34);
+    }
+    spU.uLampPos.value.copy(_lampWorld);
+    spU.uLampCol.value.copy(ocean.uniforms.uLampCol.value);
+    spU.uFlash.value = ocean.uniforms.uFlash.value;
+
+    const cullFloor = s.y - 4.5;
     for (let i = 0; i < SPRAY_N; i++) {
       if (sprayLife[i] > 0) {
-        sprayLife[i] -= dt * 0.85;
-        sprayAlpha[i]=Math.min(0.62,Math.max(0,sprayLife[i])*0.7);
-        const mist=THREE.MathUtils.smoothstep(spraySize[i],.24,.8);
-        sprayVel[i * 3 + 1] -= (9.8-7.2*mist)*dt;
-        spraySize[i]+=mist*dt*.16;
-        // Subtle air drag so spray billows & hangs briefly
-        sprayVel[i * 3] += (windX*2-sprayVel[i*3])*dt*0.65;
-        sprayVel[i * 3 + 2] += (windZ*2-sprayVel[i*3+2])*dt*0.65;
+        const isMist = sprayKind[i] > 0.5;
+        sprayLife[i] -= dt * (isMist ? 0.68 : 0.92);
+        const maxL = sprayMaxLife[i] || 1;
+        const lifeFrac = Math.max(0, sprayLife[i] / maxL);
+        const ageFrac = 1 - lifeFrac;
+        const fadeIn = Math.min(1, ageFrac / 0.10);
+        if (isMist) {
+          sprayAlpha[i] = fadeIn * Math.pow(lifeFrac, 1.35) * 0.68;
+          sprayVel[i * 3 + 1] -= 1.85 * dt;
+          spraySize[i] += dt * 0.92;
+          // Strong wind shear billows mist downwind
+          sprayVel[i * 3] += (windX * 2.4 - sprayVel[i * 3]) * dt * 1.65;
+          sprayVel[i * 3 + 2] += (windZ * 2.4 - sprayVel[i * 3 + 2]) * dt * 1.65;
+        } else {
+          sprayAlpha[i] = fadeIn * Math.pow(lifeFrac, 0.75) * 0.85;
+          sprayVel[i * 3 + 1] -= 9.8 * dt;
+          sprayVel[i * 3] += (windX * 1.6 - sprayVel[i * 3]) * dt * 0.55;
+          sprayVel[i * 3 + 2] += (windZ * 1.6 - sprayVel[i * 3 + 2]) * dt * 0.55;
+        }
         sprayPos[i * 3] += sprayVel[i * 3] * dt;
         sprayPos[i * 3 + 1] += sprayVel[i * 3 + 1] * dt;
         sprayPos[i * 3 + 2] += sprayVel[i * 3 + 2] * dt;
+        if (sprayPos[i * 3 + 1] < cullFloor) {
+          sprayLife[i] = 0;
+          sprayPos[i * 3 + 1] = -999;
+          sprayAlpha[i] = 0;
+        }
       } else {
-        sprayPos[i * 3 + 1] = -999;sprayAlpha[i]=0;
+        sprayPos[i * 3 + 1] = -999;
+        sprayAlpha[i] = 0;
       }
     }
     sprayGeo.attributes.position.needsUpdate = true;
-    sprayGeo.attributes.aAlpha.needsUpdate=true;sprayGeo.attributes.aSize.needsUpdate=true;
+    sprayGeo.attributes.aAlpha.needsUpdate = true;
+    sprayGeo.attributes.aSize.needsUpdate = true;
+    sprayGeo.attributes.aSeed.needsUpdate = true;
+    sprayGeo.attributes.aKind.needsUpdate = true;
 
     // ---- Engine Exhaust Puffs ----
     if (systems.engine !== "dead") {
