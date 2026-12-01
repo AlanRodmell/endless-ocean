@@ -12,7 +12,13 @@ export function inverse2(re,im,n,rr=new Float64Array(n),ii=new Float64Array(n)){
   for(let z=0;z<n;z++){for(let x=0;x<n;x++){rr[x]=re[z*n+x];ii[x]=im[z*n+x];}fft1(rr,ii);for(let x=0;x<n;x++){re[z*n+x]=rr[x];im[z*n+x]=ii[x];}}
   for(let x=0;x<n;x++){for(let z=0;z<n;z++){rr[z]=re[z*n+x];ii[z]=im[z*n+x];}fft1(rr,ii);for(let z=0;z<n;z++){re[z*n+x]=rr[z];im[z*n+x]=ii[z];}}
 }
-export function createSpectralBand({n=64,length=256,peak=42,width=0.6,heading=0.5,seed=1}={}){
+// JONSWAP angular-frequency shape; absolute energy is normalized per band.
+export function jonswapWeight(k,peak,gamma=3.3){
+  const w=Math.sqrt(G*k),wp=Math.sqrt(G*TAU/peak),sigma=w<=wp?0.07:0.09,r=w/wp;
+  const enhancement=Math.exp(-0.5*((r-1)/sigma)**2);
+  return Math.pow(r,-5)*Math.exp(-1.25*Math.pow(r,-4))*Math.pow(gamma,enhancement)*w/(2*k*k);
+}
+export function createSpectralBand({n=64,length=256,peak=42,width=0.6,heading=0.5,seed=1,spectrum="jonswap",minL=0,maxL=Infinity,gamma=3.3}={}){
   if(n<4||(n&(n-1))!==0)throw Error("FFT size must be power of two");
   const count=n*n, re=new Float64Array(count),im=new Float64Array(count),vr=new Float64Array(count),vi=new Float64Array(count),rr=new Float64Array(n),ii=new Float64Array(n),data=new Float32Array(count*4),motion=new Float32Array(count*4),derivatives=new Float32Array(count*4),modes=[];
   const extra=Array.from({length:4},()=>[new Float64Array(count),new Float64Array(count)]);
@@ -23,11 +29,13 @@ export function createSpectralBand({n=64,length=256,peak=42,width=0.6,heading=0.
     const i=z*n+x,j=((n-z)%n)*n+(n-x)%n;if(i>=j||x===n/2||z===n/2)continue;
     let kx=TAU*(x<n/2?x:x-n)/length,kz=TAU*(z<n/2?z:z-n)/length,k=Math.hypot(kx,kz);if(k===0)continue;
     const L=TAU/k, align=(kx*Math.cos(heading)+kz*Math.sin(heading))/k;
-    const weight=Math.exp(-0.5*(Math.log(L/peak)/width)**2)*Math.pow(Math.abs(align),4)/Math.max(k*k,0.000001);
+    if(L<minL||L>maxL)continue;
+    const weight=(spectrum==="jonswap"?jonswapWeight(k,peak,gamma):Math.exp(-0.5*(Math.log(L/peak)/width)**2)/Math.max(k*k,0.000001))*Math.pow(Math.abs(align),4);
     const dir=align>=0?1:-1;const phase=random()*TAU;
     modes.push({i,j,omega:Math.sqrt(G*k)*dir,phase,weight,dx:kx/k,dz:kz/k});sum+=weight;
   }
   // Hs=4*sqrt(variance), variance=sum(A^2/2); coefficients are A*N^2/2.
+  if(!(sum>0))throw Error('Empty spectral band');
   for(const mode of modes)mode.a=count*0.5*Math.sqrt(mode.weight/(8*sum));
   function update(t,hs){
     re.fill(0);im.fill(0);vr.fill(0);vi.fill(0);for(const [r,i] of extra){r.fill(0);i.fill(0);}
@@ -35,7 +43,13 @@ export function createSpectralBand({n=64,length=256,peak=42,width=0.6,heading=0.
       // +i*kHat times height gives -sin displacement, compressing positive crests.
       for(let axis=0;axis<2;axis++){const d=axis===0?q.dx:q.dz;const [dr,di]=extra[axis];dr[q.i]=dr[q.j]=-s*d;di[q.i]=c*d;di[q.j]=-c*d;const [ur,ui]=extra[axis+2];ur[q.i]=ur[q.j]=q.omega*c*d;ui[q.i]=q.omega*s*d;ui[q.j]=-q.omega*s*d;}
     }
-    inverse2(re,im,n,rr,ii);inverse2(vr,vi,n,rr,ii);for(const [r,i] of extra)inverse2(r,i,n,rr,ii);
+    // Pack two Hermitian spectra into one complex transform: real and imaginary
+    // output channels are independent real spatial fields.
+    function packed(r1,i1,r2,i2){
+      for(let k=0;k<count;k++){const a=r1[k],b=i1[k],c=r2[k],d=i2[k];r1[k]=a-d;i1[k]=b+c;}
+      inverse2(r1,i1,n,rr,ii);r2.set(i1);
+    }
+    packed(re,im,vr,vi);packed(extra[0][0],extra[0][1],extra[1][0],extra[1][1]);packed(extra[2][0],extra[2][1],extra[3][0],extra[3][1]);
     const scale=n/(2*length);maxGradient=0;
     for(let z=0;z<n;z++)for(let x=0;x<n;x++){const i=z*n+x,p=i*4;data[p]=re[i];data[p+1]=vr[i];data[p+2]=(re[z*n+(x+1)%n]-re[z*n+(x+n-1)%n])*scale;data[p+3]=(re[((z+1)%n)*n+x]-re[((z+n-1)%n)*n+x])*scale;
       for(let k=0;k<4;k++)motion[p+k]=extra[k][0][i];

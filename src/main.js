@@ -132,6 +132,7 @@ function applyQuality(level){
   resize();
 }
 $("waveModel").onchange=e=>ocean.setWaveModel(e.target.value);
+$("windHeading").oninput=e=>{const a=+e.target.value*Math.PI/180;ocean.uniforms.uWind.value.set(Math.cos(a),Math.sin(a));};
 $("quality").onchange=e=>{qualityMode=e.target.value;slowWindows=fastWindows=0;applyQuality(qualityMode==="auto"?"medium":qualityMode);if(qualityMode!=="auto"){pr=maxPR;renderer.setPixelRatio(pr);resize();}};
 
 // ---- Weather & Time-of-Day ----

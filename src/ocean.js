@@ -148,12 +148,12 @@ export function createOceanSystem() {
 
   // Wrapped phases passed to GPU (vec4/float array)
   const uPhase = new Float32Array(WAVE_COUNT);
-  const bands=[createSpectralBand({n:64,length:240,peak:36,width:0.65,heading:0.5,seed:71}),createSpectralBand({n:64,length:960,peak:210,width:0.38,heading:1.25,seed:93})];
+  const bands=[createSpectralBand({n:64,length:240,peak:36,minL:12,maxL:120,heading:0.5,seed:71}),createSpectralBand({n:64,length:960,peak:210,minL:90,heading:1.25,seed:93,gamma:2}),createSpectralBand({n:64,length:64,peak:7,minL:3,maxL:14,heading:0.5,seed:121,gamma:2})];
   const makeTexture=(b,field)=>{const t=new THREE.DataTexture(b[field],b.n,b.n,THREE.RGBAFormat,THREE.FloatType);t.minFilter=t.magFilter=THREE.NearestFilter;t.generateMipmaps=false;t.needsUpdate=true;return t;};
   const spectralTextures=bands.flatMap(b=>['data','motion','derivatives'].map(field=>makeTexture(b,field)));
   let spectralEnabled=false,spectralTime=0;
-  const spectralOffset=new THREE.Vector4();
-  const spectralA=new Float32Array(4),spectralB=new Float32Array(4),motionA=new Float32Array(4),motionB=new Float32Array(4),derivA=new Float32Array(4),derivB=new Float32Array(4);
+  const spectralOffset=new THREE.Vector4(),shortOffset=new THREE.Vector2();
+  const spectralA=new Float32Array(4),spectralB=new Float32Array(4),motionA=new Float32Array(4),motionB=new Float32Array(4),derivA=new Float32Array(4),derivB=new Float32Array(4),spectralC=new Float32Array(4),motionC=new Float32Array(4),derivC=new Float32Array(4);
   function setWaveModel(name){spectralEnabled=name==="fft";uniforms.uSpectral.value=spectralEnabled?1:0;}
 
 
@@ -172,7 +172,7 @@ export function createOceanSystem() {
     uChop: { value: 0.75 },
     uBig: { value: 0.55 },
     uW: { value: uW },
-    uSpectral:{value:0},uSpecA:{value:spectralTextures[0]},uSpecB:{value:spectralTextures[3]},uMotionA:{value:spectralTextures[1]},uMotionB:{value:spectralTextures[4]},uDerivA:{value:spectralTextures[2]},uDerivB:{value:spectralTextures[5]},uSpecChop:{value:0},uSpecOffset:{value:spectralOffset},
+    uSpectral:{value:0},uSpecA:{value:spectralTextures[0]},uSpecB:{value:spectralTextures[3]},uMotionA:{value:spectralTextures[1]},uMotionB:{value:spectralTextures[4]},uDerivA:{value:spectralTextures[2]},uDerivB:{value:spectralTextures[5]},uSpecChop:{value:0},uSpecOffset:{value:spectralOffset},uSpecC:{value:spectralTextures[6]},uMotionC:{value:spectralTextures[7]},uDerivC:{value:spectralTextures[8]},uShortOffset:{value:shortOffset},
     uPhase: { value: uPhase },
     uOff: { value: new THREE.Vector2() }, // Snapped grid origin in local world space
     uOrigin: { value: new THREE.Vector2() }, // Floating-origin world accumulator for texture/noise continuity
@@ -210,7 +210,8 @@ uniform vec4 uW[${WAVE_COUNT}];
 uniform float uPhase[${WAVE_COUNT}];
 uniform vec2 uRot, uOff, uFocus;
 uniform float uSpectral;
-uniform sampler2D uSpecA,uSpecB,uMotionA,uMotionB,uDerivA,uDerivB;
+uniform sampler2D uSpecA,uSpecB,uMotionA,uMotionB,uDerivA,uDerivB,uSpecC,uMotionC,uDerivC;
+uniform vec2 uShortOffset;
 uniform float uSpecChop;
 uniform vec4 uSpecOffset;
 vec4 spectralSample(sampler2D tex,vec2 p,float L){
@@ -259,9 +260,9 @@ void main() {
 
   }else{
     vec4 a=spectralSample(uSpecA,p.xz+uSpecOffset.xy,240.0),b=spectralSample(uSpecB,p.xz+uSpecOffset.zw,960.0);
-    vec4 f=a+b;
-    vec4 motion=spectralSample(uMotionA,p.xz+uSpecOffset.xy,240.0)+spectralSample(uMotionB,p.xz+uSpecOffset.zw,960.0);
-    vec4 d=(spectralSample(uDerivA,p.xz+uSpecOffset.xy,240.0)+spectralSample(uDerivB,p.xz+uSpecOffset.zw,960.0))*uSpecChop;
+    vec4 f=a+b+spectralSample(uSpecC,p.xz+uShortOffset,64.0);
+    vec4 motion=spectralSample(uMotionA,p.xz+uSpecOffset.xy,240.0)+spectralSample(uMotionB,p.xz+uSpecOffset.zw,960.0)+spectralSample(uMotionC,p.xz+uShortOffset,64.0);
+    vec4 d=(spectralSample(uDerivA,p.xz+uSpecOffset.xy,240.0)+spectralSample(uDerivB,p.xz+uSpecOffset.zw,960.0)+spectralSample(uDerivC,p.xz+uShortOffset,64.0))*uSpecChop;
     o.y=f.x;o.xz=motion.xy*uSpecChop;
     tx=vec3(1.0+d.x,f.z,d.z);tz=vec3(d.y,f.w,1.0+d.w);
     J=max(0.0,1.0-((1.0+d.x)*(1.0+d.w)-d.y*d.z));trailJ=J*0.8;
@@ -590,7 +591,7 @@ void main() {
     }
 
     spectralTime+=dtWave;
-    if(spectralEnabled){bands[0].update(spectralTime,amp);bands[1].update(spectralTime,big);uniforms.uSpecChop.value=Math.min(uniforms.uChop.value*1.8,0.72/Math.max(0.001,Math.SQRT2*(bands[0].maxGradient+bands[1].maxGradient)));for(const t of spectralTextures)t.needsUpdate=true;}
+    if(spectralEnabled){bands[0].update(spectralTime,amp*Math.sqrt(0.94));bands[1].update(spectralTime,big);bands[2].update(spectralTime,amp*Math.sqrt(0.06));uniforms.uSpecChop.value=Math.min(uniforms.uChop.value*1.8,0.72/Math.max(0.001,Math.SQRT2*(bands[0].maxGradient+bands[1].maxGradient+bands[2].maxGradient)));for(const t of spectralTextures)t.needsUpdate=true;}
     // Near-field foam parcels persist after formation and follow local flow.
     if(quality!=="low"){
       for(const fp of uniforms.uFoamPatches.value){if(fp.w<=0)continue;const f=sampleWaveField(fp.x,fp.y,foamSample,1);fp.x+=(f.vx*0.45+uniforms.uWind.value.x*0.15)*dtWave;fp.y+=(f.vz*0.45+uniforms.uWind.value.y*0.15)*dtWave;fp.z+=dtWave*0.28;fp.w=Math.max(0,fp.w-dtWave*0.14);}
@@ -610,7 +611,7 @@ void main() {
   function rebaseOrigin(dx, dz) {
     uniforms.uOrigin.value.x += dx;
     uniforms.uOrigin.value.y += dz;
-    const mod=(v,L)=>((v%L)+L)%L;spectralOffset.set(mod(spectralOffset.x+dx,240),mod(spectralOffset.y+dz,240),mod(spectralOffset.z+dx,960),mod(spectralOffset.w+dz,960));
+    const mod=(v,L)=>((v%L)+L)%L;spectralOffset.set(mod(spectralOffset.x+dx,240),mod(spectralOffset.y+dz,240),mod(spectralOffset.z+dx,960),mod(spectralOffset.w+dz,960));shortOffset.set(mod(shortOffset.x+dx,64),mod(shortOffset.y+dz,64));
     uniforms.uFocus.value.x-=dx;uniforms.uFocus.value.y-=dz;
     uniforms.uOff.value.x-=dx;uniforms.uOff.value.y-=dz;
     for(const fp of uniforms.uFoamPatches.value){fp.x-=dx;fp.y-=dz;}
@@ -646,16 +647,17 @@ void main() {
       for(let i=0;i<Math.max(3,iterations+2);i++){
         bands[0].sample(px+spectralOffset.x,pz+spectralOffset.y,motionA,bands[0].motion);
         bands[1].sample(px+spectralOffset.z,pz+spectralOffset.w,motionB,bands[1].motion);
-        px=x-ch*(motionA[0]+motionB[0]);pz=z-ch*(motionA[1]+motionB[1]);
+        bands[2].sample(px+shortOffset.x,pz+shortOffset.y,motionC,bands[2].motion);
+        px=x-ch*(motionA[0]+motionB[0]+motionC[0]);pz=z-ch*(motionA[1]+motionB[1]+motionC[1]);
       }
-      for(const [band,ox,oz,field,mo,de] of [[bands[0],spectralOffset.x,spectralOffset.y,spectralA,motionA,derivA],[bands[1],spectralOffset.z,spectralOffset.w,spectralB,motionB,derivB]]){
+      for(const [band,ox,oz,field,mo,de] of [[bands[0],spectralOffset.x,spectralOffset.y,spectralA,motionA,derivA],[bands[1],spectralOffset.z,spectralOffset.w,spectralB,motionB,derivB],[bands[2],shortOffset.x,shortOffset.y,spectralC,motionC,derivC]]){
         band.sample(px+ox,pz+oz,field);band.sample(px+ox,pz+oz,mo,band.motion);band.sample(px+ox,pz+oz,de,band.derivatives);
       }
-      const gx=spectralA[2]+spectralB[2],gz=spectralA[3]+spectralB[3];
-      const a=1+ch*(derivA[0]+derivB[0]),b=ch*(derivA[1]+derivB[1]),c=ch*(derivA[2]+derivB[2]),d=1+ch*(derivA[3]+derivB[3]);
+      const gx=spectralA[2]+spectralB[2]+spectralC[2],gz=spectralA[3]+spectralB[3]+spectralC[3];
+      const a=1+ch*(derivA[0]+derivB[0]+derivC[0]),b=ch*(derivA[1]+derivB[1]+derivC[1]),c=ch*(derivA[2]+derivB[2]+derivC[2]),d=1+ch*(derivA[3]+derivB[3]+derivC[3]);
       const nx=gz*c-d*gx,ny=a*d-b*c,nz=b*gx-a*gz,l=Math.hypot(nx,ny,nz)||1;
-      out.h=spectralA[0]+spectralB[0];out.vy=spectralA[1]+spectralB[1];out.nx=nx/l;out.ny=ny/l;out.nz=nz/l;
-      out.vx=ch*(motionA[2]+motionB[2]);out.vz=ch*(motionA[3]+motionB[3]);out.compression=Math.max(0,1-ny);return out;
+      out.h=spectralA[0]+spectralB[0]+spectralC[0];out.vy=spectralA[1]+spectralB[1]+spectralC[1];out.nx=nx/l;out.ny=ny/l;out.nz=nz/l;
+      out.vx=ch*(motionA[2]+motionB[2]+motionC[2]);out.vz=ch*(motionA[3]+motionB[3]+motionC[3]);out.compression=Math.max(0,1-ny);return out;
     }
     const ch = uniforms.uChop.value;
     const fx = uniforms.uFocus.value.x;
