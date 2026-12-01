@@ -1,18 +1,42 @@
 import * as THREE from 'three';
 import {createOceanSystem} from './ocean.js';
 import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js?v=0.2.4';
-const VERSION='0.2.4';
+const VERSION='0.2.5';
 const $=id=>document.getElementById(id),canvas=$('c');
 $('version').textContent=' / v'+VERSION;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,stencil:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;
 const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(65,1,.15,2500),ocean=createOceanSystem();
-scene.add(ocean.mesh,ocean.dome);ocean.setQuality('low');ocean.uniforms.uBoat.value.set(1e6,1e6,0,0);
+scene.add(ocean.mesh,ocean.dome);ocean.setQuality('medium');ocean.uniforms.uBoat.value.set(1e6,1e6,0,0);
 ocean.uniforms.uAmp.value=.8;ocean.uniforms.uBig.value=.6;ocean.uniforms.uCloud.value=.25;
 ocean.mesh.material.side=THREE.DoubleSide;
 // Retain the original displaced surface; shade its underside independently.
 const mat=ocean.mesh.material;
-mat.fragmentShader=mat.fragmentShader.replace('void main() {','void main() {\n if(cameraPosition.y < vWorld.y){ float d=length(cameraPosition-vWorld); vec3 c=mix(vec3(.005,.035,.055),vec3(.12,.48,.58),exp(-d*.035)); gl_FragColor=vec4(c,1.0); return; }');
+mat.fragmentShader=mat.fragmentShader.replace('void main() {',`void main() {
+ if(!gl_FrontFacing){
+  vec3 ray=normalize(vWorld-cameraPosition);
+  vec2 p=vWorld.xz;
+  vec2 ripple=grad(p*.65+vec2(uTime*.13,-uTime*.09))*.23+grad(p*2.1-vec2(uTime*.21,uTime*.12))*.08;
+  vec3 n=normalize(vN+vec3(ripple.x,0.,ripple.y));
+  float cosI=clamp(dot(ray,n),0.,1.);
+  vec3 transmitted=refract(ray,-n,1.333);
+  float windowMask=smoothstep(.645,.69,cosI);
+  float fresnel=.0204+.9796*pow(1.-cosI,5.);
+  vec3 sky=mix(vec3(.38,.57,.68),vec3(.10,.32,.56),clamp(transmitted.y,0.,1.));
+  float cloud=fbm2(transmitted.xz/max(.18,transmitted.y)*2.5+vec2(uTime*.008));
+  sky=mix(sky,vec3(.75,.82,.85),smoothstep(.48,.78,cloud)*.55);
+  float glint=pow(max(0.,dot(transmitted,normalize(vec3(.35,.88,.25)))),180.);
+  sky+=vec3(1.,.86,.58)*glint*2.;
+  float folds=fbm2(p*.9+vec2(uTime*.16,-uTime*.12));
+  vec3 reflected=mix(vec3(.015,.07,.09),vec3(.08,.27,.30),folds);
+  vec3 col=mix(reflected,sky*(1.-fresnel)+reflected*fresnel,windowMask);
+  col+=vec3(.05,.13,.15)*pow(clamp(vJ,0.,1.),2.);
+  float d=length(cameraPosition-vWorld);
+  vec3 tr=exp(-d*vec3(.19,.065,.035));
+  col=col*tr+vec3(.008,.045,.065)*(1.-tr);
+  gl_FragColor=vec4(col,1.);
+  return;
+ }`);
 const ambient=new THREE.HemisphereLight(0x9edaff,0x35464a,1.4),sun=new THREE.DirectionalLight(0xb7eaff,2);sun.position.set(40,100,30);scene.add(ambient,sun);
 const fog=new THREE.FogExp2(0x103c50,.018);const lamp=new THREE.SpotLight(0xc6edff,1800,100,.65,.55,1.5);scene.add(lamp,lamp.target);
 // Camera-relative suit arms and torch, deliberately simple prototype geometry.
@@ -54,11 +78,12 @@ rockMat.onBeforeCompile=shader=>{
 
 const featureGeo=new THREE.ConeGeometry(1,7,6),featureMat=new THREE.MeshStandardMaterial({color:0x2b797e,emissive:0x0b4848,emissiveIntensity:.7});
 const habitatMeshes=new Map();
+function weatheredRock(){const g=new THREE.IcosahedronGeometry(1.6,3),p=g.attributes.position;for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i),f=1+.16*Math.sin(x*3.7+y*2.1)*Math.cos(z*4.2)+.09*Math.sin(z*8+x*5);p.setXYZ(i,x*f,y*f*.65,z*f*1.2);}g.computeVertexNormals();return g;}
 const habitatAssets={
  kelp:[new THREE.CylinderGeometry(.08,.22,5,5),new THREE.MeshStandardMaterial({color:0x426c32,roughness:.9})],
  vent:[new THREE.CylinderGeometry(.65,1.3,5,7),new THREE.MeshStandardMaterial({color:0x4a3931,roughness:1})],
  glow:[new THREE.IcosahedronGeometry(.8,1),new THREE.MeshStandardMaterial({color:0x267c85,emissive:0x1bc9bf,emissiveIntensity:1.5})],
- rock:[new THREE.DodecahedronGeometry(1.6,0),new THREE.MeshStandardMaterial({color:0x485357,roughness:1})]
+ rock:[weatheredRock(),new THREE.MeshStandardMaterial({color:0x646961,roughness:1,bumpMap:sedimentTexture,bumpScale:.12})]
 };
 function populateHabitat(key,i,j){
  const objects=habitatObjects(i,j,seed),group=new THREE.Group();
