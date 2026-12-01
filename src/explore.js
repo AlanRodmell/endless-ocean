@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {createOceanSystem} from './ocean.js';
-import {floorHeight,discovery,zone,hash} from './deepWorld.js';
+import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js';
 const $=id=>document.getElementById(id),canvas=$('c');
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,stencil:true});
 renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;
@@ -45,10 +45,24 @@ rockMat.onBeforeCompile=shader=>{
 };
 
 const featureGeo=new THREE.ConeGeometry(1,7,6),featureMat=new THREE.MeshStandardMaterial({color:0x2b797e,emissive:0x0b4848,emissiveIntensity:.7});
+const habitatMeshes=new Map();
+const habitatAssets={
+ kelp:[new THREE.CylinderGeometry(.08,.22,5,5),new THREE.MeshStandardMaterial({color:0x426c32,roughness:.9})],
+ vent:[new THREE.CylinderGeometry(.65,1.3,5,7),new THREE.MeshStandardMaterial({color:0x4a3931,roughness:1})],
+ glow:[new THREE.IcosahedronGeometry(.8,1),new THREE.MeshStandardMaterial({color:0x267c85,emissive:0x1bc9bf,emissiveIntensity:1.5})],
+ rock:[new THREE.DodecahedronGeometry(1.6,0),new THREE.MeshStandardMaterial({color:0x485357,roughness:1})]
+};
+function populateHabitat(key,i,j){
+ const objects=habitatObjects(i,j,seed),group=new THREE.Group();
+ for(const type of Object.keys(habitatAssets)){const items=objects.filter(o=>o.type===type);if(!items.length)continue;const [geo,mat]=habitatAssets[type],mesh=new THREE.InstancedMesh(geo,mat,items.length),obj=new THREE.Object3D();
+ items.forEach((o,k)=>{obj.position.set(o.x,o.y+(type==='kelp'||type==='vent'?2.5*o.scale:.5),o.z);obj.scale.setScalar(o.scale);obj.rotation.set(0,k*2.4,type==='kelp'?.12:0);obj.updateMatrix();mesh.setMatrixAt(k,obj.matrix);});group.add(mesh);}
+ scene.add(group);habitatMeshes.set(key,group);
+}
+
 function stream(){const cx=Math.floor(pos.x/size),cz=Math.floor(pos.z/size);for(let i=cx-2;i<=cx+2;i++)for(let j=cz-2;j<=cz+2;j++){const key=i+':'+j;if(terrain.has(key))continue;
-const geo=new THREE.PlaneGeometry(size,size,32,32).rotateX(-Math.PI/2),p=geo.attributes.position,colors=[];for(let k=0;k<p.count;k++){const x=p.getX(k)+(i+.5)*size,z=p.getZ(k)+(j+.5)*size,y=floorHeight(x,z,seed);p.setY(k,y);const c=new THREE.Color().setHSL(.52,.12,.19+.13*hash(Math.floor(x/8),Math.floor(z/8),seed));colors.push(c.r,c.g,c.b);}geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));geo.computeVertexNormals();const mesh=new THREE.Mesh(geo,rockMat);mesh.position.set((i+.5)*size,0,(j+.5)*size);scene.add(mesh);terrain.set(key,mesh);
+const geo=new THREE.PlaneGeometry(size,size,32,32).rotateX(-Math.PI/2),p=geo.attributes.position,colors=[];for(let k=0;k<p.count;k++){const x=p.getX(k)+(i+.5)*size,z=p.getZ(k)+(j+.5)*size,y=floorHeight(x,z,seed);p.setY(k,y);const c=new THREE.Color().setHSL(.52,.12,.19+.13*hash(Math.floor(x/8),Math.floor(z/8),seed));colors.push(c.r,c.g,c.b);}geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));geo.computeVertexNormals();const mesh=new THREE.Mesh(geo,rockMat);mesh.position.set((i+.5)*size,0,(j+.5)*size);scene.add(mesh);terrain.set(key,mesh);populateHabitat(key,i,j);
 const f=discovery(i,j,seed);if(f){const m=new THREE.Mesh(featureGeo,featureMat);m.position.set(f.x,f.y,f.z);scene.add(m);features.set(key,{...f,mesh:m});}}
-for(const [key,m] of terrain){const [i,j]=key.split(':').map(Number);if(Math.abs(i-cx)>2||Math.abs(j-cz)>2){scene.remove(m);m.geometry.dispose();terrain.delete(key);const f=features.get(key);if(f){scene.remove(f.mesh);features.delete(key);}}}}
+for(const [key,m] of terrain){const [i,j]=key.split(':').map(Number);if(Math.abs(i-cx)>2||Math.abs(j-cz)>2){scene.remove(m);m.geometry.dispose();terrain.delete(key);const hg=habitatMeshes.get(key);if(hg){scene.remove(hg);for(const m of hg.children)m.dispose();habitatMeshes.delete(key);}const f=features.get(key);if(f){scene.remove(f.mesh);features.delete(key);}}}}
 const keys=new Set(),aliases={arrowup:'w',arrowdown:'s',arrowleft:'a',arrowright:'d'};
 addEventListener('keydown',e=>{if(e.target.tagName==='BUTTON')return;const k=aliases[e.key.toLowerCase()]||e.key.toLowerCase();if('wasdqe'.includes(k)&&k.length===1){e.preventDefault();keys.add(k);returning=false;}});
 addEventListener('keyup',e=>keys.delete(aliases[e.key.toLowerCase()]||e.key.toLowerCase()));addEventListener('blur',()=>keys.clear());document.addEventListener('visibilitychange',()=>keys.clear());
@@ -97,5 +111,5 @@ vessel.position.set(12,ocean.getWaveHeight(12,0),0);stream();camera.position.cop
 const depth=Math.max(0,surface-pos.y),cameraDepth=Math.max(0,ocean.getWaveHeight(camera.position.x,camera.position.z)-camera.position.y),under=cameraDepth>.1;
 ocean.dome.visible=!under;scene.fog=under?fog:null;waterColor.setRGB(.012*Math.exp(-cameraDepth/180),.16*Math.exp(-cameraDepth/210)+.003,.24*Math.exp(-cameraDepth/260)+.008);scene.background=under?waterColor:null;fog.color.copy(waterColor);fog.density=.012+Math.min(.028,cameraDepth/18000);ambient.intensity=under?1.3*Math.exp(-cameraDepth/100)+.035:1.4;sun.intensity=under?2*Math.exp(-cameraDepth/65):2;rig.visible=under;dust.visible=under;lamp.visible=under&&lights;lamp.position.copy(pos).addScaledVector(right,.35).addScaledVector(forward,.35);lamp.target.position.copy(pos).addScaledVector(forward,30);
 causticTime.value=clock;atmosphere(dt,clock,under,depth);instruments(dt,depth);
-$('readout').textContent=Math.round(depth)+' m · '+zone(depth)+' · clearance '+Math.round(pos.y-bottom)+' m · heading '+Math.round((yaw*180/Math.PI%360+360)%360)+'° · '+found.size+' discoveries';renderer.render(scene,camera);}
+$('readout').textContent=Math.round(depth)+' m · '+zone(depth)+' · clearance '+Math.round(pos.y-bottom)+' m · heading '+Math.round((yaw*180/Math.PI%360+360)%360)+'° · '+found.size+' discoveries · '+habitat(pos.x,pos.z,seed);renderer.render(scene,camera);}
 requestAnimationFrame(frame);
