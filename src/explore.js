@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {createOceanSystem} from './ocean.js';
 import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js';
-const VERSION='0.2.2';
+const VERSION='0.2.3';
 const $=id=>document.getElementById(id),canvas=$('c');
 $('version').textContent=' / v'+VERSION;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,stencil:true});
@@ -98,6 +98,8 @@ const dummy=new THREE.Object3D(),bubbleState=Array.from({length:48},()=>({age:99
 let audioCtx=null,breathGain=null,breathFilter=null,seaGain=null;
 function enableBreath(){if(audioCtx)return audioCtx.resume();const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;audioCtx=new AC();const buffer=audioCtx.createBuffer(1,audioCtx.sampleRate*2,audioCtx.sampleRate),data=buffer.getChannelData(0);for(let i=0;i<data.length;i++)data[i]=Math.random()*2-1;const source=audioCtx.createBufferSource();source.buffer=buffer;source.loop=true;breathFilter=audioCtx.createBiquadFilter();breathFilter.type='bandpass';breathFilter.frequency.value=550;breathGain=audioCtx.createGain();breathGain.gain.value=0;source.connect(breathFilter).connect(breathGain).connect(audioCtx.destination);const seaFilter=audioCtx.createBiquadFilter();seaFilter.type='lowpass';seaFilter.frequency.value=180;seaGain=audioCtx.createGain();seaGain.gain.value=0;source.connect(seaFilter).connect(seaGain).connect(audioCtx.destination);source.start();return audioCtx.resume();}
 let soundEnabled=false;const soundButton=document.createElement('button');soundButton.textContent='Sound: off';document.getElementById('actions').prepend(soundButton);soundButton.onclick=async()=>{soundEnabled=!soundEnabled;try{if(soundEnabled){await enableBreath();if(!audioCtx||audioCtx.state!=='running')throw Error('Audio unavailable');}soundButton.textContent='Sound: '+(soundEnabled?'on':'off');}catch(e){soundEnabled=false;soundButton.textContent='Sound: retry';$('status').textContent=e.message;}};
+const testButton=document.createElement('button');testButton.textContent='Test audio';soundButton.after(testButton);
+testButton.onclick=async()=>{try{await enableBreath();if(!audioCtx||audioCtx.state!=='running')throw Error('Audio context not running');const tone=audioCtx.createOscillator(),g=audioCtx.createGain(),t=audioCtx.currentTime;tone.frequency.value=440;g.gain.setValueAtTime(.15,t);g.gain.exponentialRampToValueAtTime(.001,t+.6);tone.connect(g).connect(audioCtx.destination);tone.start(t);tone.stop(t+.65);soundEnabled=true;soundButton.textContent='Sound: on';$('status').textContent='Audio test · '+audioCtx.state;}catch(e){$('status').textContent='Audio error: '+e.message;}};
 function atmosphere(dt,t,under,depth){
  fish.visible=under&&depth<900;bubble.visible=under;
  if(breathGain){const phase=(Math.sin(t*1.5)+1)*.5;breathGain.gain.setTargetAtTime(under&&soundEnabled&&!document.hidden ? .32*(.15+.85*phase) : 0,audioCtx.currentTime,.15);breathFilter.frequency.setTargetAtTime(350+phase*650,audioCtx.currentTime,.2);}
@@ -120,6 +122,12 @@ const display=new THREE.Mesh(new THREE.PlaneGeometry(.17,.085),new THREE.MeshBas
 let instrumentTime=0;
 function instruments(dt,depth){instrumentTime+=dt;if(instrumentTime<.2)return;instrumentTime=0;wc.fillStyle='#09252c';wc.fillRect(0,0,256,128);wc.fillStyle='#8fffe0';wc.font='bold 44px monospace';wc.fillText(Math.round(depth)+' m',12,53);wc.font='24px monospace';wc.fillText(Math.round((yaw*180/Math.PI%360+360)%360)+'°  '+zone(depth),12,94);wt.needsUpdate=true;}
 
+
+// Approximate single-scattering volume, additive and depth-tested.
+const beamMaterial=new THREE.ShaderMaterial({transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,uniforms:{strength:{value:.16}},vertexShader:`varying vec3 local;void main(){local=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,fragmentShader:`varying vec3 local;uniform float strength;void main(){float t=clamp((local.y+9.)/18.,0.,1.);float a=strength*pow(t,1.5)*(1.-smoothstep(.75,1.,t));gl_FragColor=vec4(.22,.55,.66,a);}`});
+const beam=new THREE.Mesh(new THREE.ConeGeometry(9,18,40,1,true),beamMaterial);scene.add(beam);
+const beamAxis=new THREE.Vector3(0,-1,0);
+
 function resize(){renderer.setSize(innerWidth,innerHeight,false);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();}addEventListener('resize',resize);resize();
 let last=performance.now(),clock=0;const forward=new THREE.Vector3(),right=new THREE.Vector3(),velocity=new THREE.Vector3(),desired=new THREE.Vector3(),look=new THREE.Vector3(),waterColor=new THREE.Color();
 function frame(now){requestAnimationFrame(frame);const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;clock+=dt;
@@ -128,6 +136,6 @@ ocean.updateWaves(dt,pos.x,pos.z);const surface=ocean.getWaveHeight(pos.x,pos.z)
 vessel.position.set(12,ocean.getWaveHeight(12,0),0);stream();camera.position.copy(pos);camera.position.y+=Math.sin(clock*1.5)*.025;look.copy(camera.position).add(forward);camera.lookAt(look);rig.position.y=Math.sin(clock*2.4)*.018;rig.rotation.z=Math.sin(clock*1.2)*.018;dust.position.set(Math.floor(pos.x/12)*12,Math.floor(pos.y/12)*12,Math.floor(pos.z/12)*12);
 const depth=Math.max(0,surface-pos.y),cameraDepth=Math.max(0,ocean.getWaveHeight(camera.position.x,camera.position.z)-camera.position.y),under=cameraDepth>.1;
 ocean.dome.visible=!under;scene.fog=under?fog:null;waterColor.setRGB(.012*Math.exp(-cameraDepth/18),.115*Math.exp(-cameraDepth/65)+.001,.19*Math.exp(-cameraDepth/110)+.003);scene.background=under?waterColor:null;fog.color.copy(waterColor);fog.density=.018+Math.min(.032,cameraDepth/12000);ambient.intensity=under?1.3*Math.exp(-cameraDepth/100)+.035:1.4;sun.intensity=under?2*Math.exp(-cameraDepth/65):2;rig.visible=under;dust.visible=under;lamp.visible=under&&lights;lamp.position.copy(pos).addScaledVector(right,.35).addScaledVector(forward,.35);lamp.target.position.copy(pos).addScaledVector(forward,30);
-causticTime.value=clock;atmosphere(dt,clock,under,depth);instruments(dt,depth);
+beam.visible=under&&lights;beam.position.copy(lamp.position).addScaledVector(forward,9);beam.quaternion.setFromUnitVectors(beamAxis,forward);beamMaterial.uniforms.strength.value=.10+Math.min(.09,cameraDepth*.0003);causticTime.value=clock;atmosphere(dt,clock,under,depth);instruments(dt,depth);
 $('readout').textContent=Math.round(depth)+' m · '+zone(depth)+' · clearance '+Math.round(pos.y-bottom)+' m · heading '+Math.round((yaw*180/Math.PI%360+360)%360)+'° · '+found.size+' discoveries · '+habitat(pos.x,pos.z,seed);renderer.render(scene,camera);}
 requestAnimationFrame(frame);
