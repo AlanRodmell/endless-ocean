@@ -123,7 +123,7 @@ export function createOceanSystem() {
       dx: uW[i].x,
       dz: uW[i].y,
       amp: 0,
-      phase: 0,
+      phase: ((i * 2.399963229728653 + 0.7) % TWO_PI),
       isBig: i >= 8,
     };
   });

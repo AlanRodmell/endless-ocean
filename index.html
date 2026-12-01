@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <title>Endless Ocean — Foundation</title>
+    <title>Endless Ocean — Ocean Foundation</title>
     <style>
       :root {
         box-sizing: border-box;
@@ -161,379 +161,6 @@
       #hud .muted {
         color: var(--muted);
       }
-      #deckPrompt {
-        position: fixed;
-        left: 50%;
-        bottom: calc(96px + env(safe-area-inset-bottom, 0px));
-        transform: translateX(-50%);
-        background: var(--panel);
-        border: 1px solid var(--panel-border);
-        backdrop-filter: blur(8px);
-        -webkit-backdrop-filter: blur(8px);
-        padding: 6px 14px;
-        border-radius: 999px;
-        font-size: 12px;
-        color: var(--ink);
-        pointer-events: none;
-        opacity: 0;
-        transition: opacity 0.18s ease;
-        z-index: 6;
-        white-space: nowrap;
-      }
-      #deckPrompt.visible {
-        opacity: 1;
-      }
-      #fishHud {
-        position: fixed;
-        left: 50%;
-        bottom: calc(14px + env(safe-area-inset-bottom, 0px));
-        transform: translateX(-50%);
-        min-width: 310px;
-        max-width: 420px;
-        background: var(--panel);
-        border: 1px solid var(--panel-border);
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
-        padding: 9px 14px;
-        border-radius: 12px;
-        font-size: 12px;
-        z-index: 6;
-        display: none;
-        flex-direction: column;
-        gap: 6px;
-        align-items: stretch;
-      }
-      #fishHud.visible {
-        display: flex;
-      }
-      #fishHud.bite-alert {
-        border-color: var(--warn);
-        box-shadow: 0 0 18px rgba(255, 173, 92, 0.35);
-      }
-      .fish-hud-top {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-      }
-      #fishStatus {
-        font-weight: 600;
-        color: var(--ink);
-      }
-      #fishHud.bite-alert #fishStatus {
-        color: var(--warn);
-      }
-      #fishMeterWrap {
-        height: 8px;
-        background: rgba(255, 255, 255, 0.1);
-        border-radius: 999px;
-        overflow: hidden;
-        display: none;
-      }
-      #fishMeterWrap.visible {
-        display: block;
-      }
-      #fishMeterFill {
-        height: 100%;
-        width: 0%;
-        background: var(--accent);
-        transition: width 0.05s linear;
-      }
-      .fish-hud-actions {
-        display: flex;
-        gap: 6px;
-        align-items: center;
-      }
-      #hudFishBtn {
-        flex: 1;
-        padding: 5px 12px;
-        font-weight: 650;
-        font-size: 12px;
-        background: rgba(92, 214, 255, 0.2);
-        border-color: rgba(92, 214, 255, 0.55);
-      }
-      #hudFishBtn:hover {
-        background: rgba(92, 214, 255, 0.32);
-      }
-      #catchSummary {
-        color: var(--ok);
-        font-weight: 600;
-      }
-      /* ---- Stardew Valley Vertical Catch-Bar Minigame UI ---- */
-      #stardewBar {
-        position: fixed;
-        left: min(calc(50% + 125px), calc(100% - 92px));
-        top: 50%;
-        transform: translateY(-50%);
-        display: none;
-        flex-direction: row;
-        gap: 8px;
-        padding: 10px 10px;
-        background: rgba(12, 24, 36, 0.92);
-        border: 2px solid rgba(208, 168, 84, 0.72);
-        border-radius: 14px;
-        box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
-        z-index: 12;
-        pointer-events: none;
-      }
-      #stardewBar.visible {
-        display: flex;
-      }
-      #stardewBar.escaping {
-        border-color: rgba(255, 110, 92, 0.8);
-      }
-      .sd-track {
-        position: relative;
-        width: 38px;
-        height: 268px;
-        border-radius: 8px;
-        background: linear-gradient(
-          180deg,
-          #2c86ad 0%,
-          #144966 52%,
-          #082233 100%
-        );
-        border: 1.5px solid rgba(180, 225, 250, 0.28);
-        overflow: hidden;
-      }
-      .sd-track::before {
-        content: "";
-        position: absolute;
-        inset: 0;
-        background: repeating-linear-gradient(
-          180deg,
-          transparent 0px,
-          transparent 32px,
-          rgba(255, 255, 255, 0.06) 33px
-        );
-      }
-      #sdCatchBar {
-        position: absolute;
-        left: 3px;
-        right: 3px;
-        bottom: 10%;
-        height: 26%;
-        border-radius: 6px;
-        background: rgba(104, 238, 132, 0.82);
-        border: 2px solid #c6ffd2;
-        box-shadow: 0 0 12px rgba(104, 238, 132, 0.55);
-        transition: background 0.08s ease, opacity 0.08s ease;
-      }
-      #sdCatchBar.off-fish {
-        background: rgba(175, 215, 150, 0.34);
-        border-color: rgba(220, 240, 200, 0.48);
-        box-shadow: none;
-      }
-      #sdFish {
-        position: absolute;
-        left: 50%;
-        bottom: 20%;
-        width: 26px;
-        height: 26px;
-        transform: translate(-50%, 50%);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.65));
-      }
-      #sdChest {
-        position: absolute;
-        left: 50%;
-        bottom: 65%;
-        width: 24px;
-        height: 26px;
-        transform: translate(-50%, 50%);
-        display: none;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.7));
-      }
-      #sdChest.visible {
-        display: flex;
-      }
-      .sd-chest-bar {
-        width: 22px;
-        height: 4px;
-        background: rgba(0, 0, 0, 0.55);
-        border-radius: 2px;
-        margin-top: 2px;
-        overflow: hidden;
-      }
-      #sdChestFill {
-        height: 100%;
-        width: 0%;
-        background: #ffd84d;
-      }
-      .sd-prog-wrap {
-        position: relative;
-        width: 13px;
-        height: 268px;
-        border-radius: 6px;
-        background: rgba(6, 14, 22, 0.85);
-        border: 1.5px solid rgba(255, 255, 255, 0.18);
-        overflow: hidden;
-      }
-      #sdProgFill {
-        position: absolute;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        height: 30%;
-        background: #58e878;
-        border-radius: 4px;
-      }
-      #fishCallout {
-        position: fixed;
-        left: 50%;
-        top: 32%;
-        transform: translate(-50%, -50%) scale(0.9);
-        font-size: 26px;
-        font-weight: 900;
-        letter-spacing: 0.06em;
-        color: #ffe156;
-        text-shadow: 0 3px 0 #5c2808, 0 6px 18px rgba(0, 0, 0, 0.65);
-        pointer-events: none;
-        opacity: 0;
-        transition: opacity 0.14s ease, transform 0.14s ease;
-        z-index: 15;
-      }
-      #fishCallout.visible {
-        opacity: 1;
-        transform: translate(-50%, -50%) scale(1.05);
-      }
-      /* ---- Deck Storage & Workbench Modal (Fish Cooler / Materials Storebox / Crafting) ---- */
-      #storageModal {
-        position: fixed;
-        left: 50%;
-        top: 50%;
-        transform: translate(-50%, -50%);
-        width: min(440px, calc(100% - 28px));
-        max-height: 76vh;
-        background: rgba(10, 22, 34, 0.94);
-        border: 1.5px solid rgba(160, 215, 248, 0.32);
-        border-radius: 14px;
-        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
-        backdrop-filter: blur(14px);
-        -webkit-backdrop-filter: blur(14px);
-        padding: 14px 16px;
-        z-index: 18;
-        display: none;
-        flex-direction: column;
-        gap: 10px;
-      }
-      #storageModal.visible {
-        display: flex;
-      }
-      .modal-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-      }
-      .modal-tabs {
-        display: flex;
-        gap: 6px;
-      }
-      .modal-tabs button {
-        padding: 5px 10px;
-        font-weight: 600;
-      }
-      .modal-sub {
-        font-size: 11.5px;
-        color: var(--muted);
-        display: flex;
-        justify-content: space-between;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-        padding-bottom: 6px;
-      }
-      .storage-list {
-        overflow-y: auto;
-        max-height: 46vh;
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        padding-right: 2px;
-      }
-      .storage-row {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        padding: 7px 10px;
-        background: rgba(255, 255, 255, 0.055);
-        border: 1px solid rgba(255, 255, 255, 0.09);
-        border-radius: 8px;
-      }
-      .storage-row-left {
-        display: flex;
-        align-items: center;
-        gap: 9px;
-      }
-      .swatch-dot {
-        width: 12px;
-        height: 12px;
-        border-radius: 50%;
-        border: 1px solid rgba(255, 255, 255, 0.45);
-        flex-shrink: 0;
-      }
-      .item-name {
-        font-weight: 600;
-        font-size: 12.5px;
-      }
-      .item-desc {
-        font-size: 11px;
-        color: var(--muted);
-      }
-      .badge-perfect {
-        font-size: 10.5px;
-        font-weight: 700;
-        color: #ffd859;
-        background: rgba(255, 216, 89, 0.15);
-        border: 1px solid rgba(255, 216, 89, 0.45);
-        padding: 1px 6px;
-        border-radius: 999px;
-      }
-      .badge-qty {
-        font-weight: 700;
-        font-size: 12px;
-        color: var(--accent);
-        background: rgba(92, 214, 255, 0.14);
-        padding: 2px 8px;
-        border-radius: 999px;
-      }
-      .empty-note {
-        padding: 20px 12px;
-        text-align: center;
-        color: var(--muted);
-        font-size: 12px;
-      }
-      .hud-storage-btns {
-        display: flex;
-        justify-content: flex-end;
-        gap: 5px;
-        margin-bottom: 4px;
-      }
-      .hud-storage-btns button {
-        padding: 2px 8px;
-        font-size: 11px;
-      }
-      #toDeckBtn {
-        width: 100%;
-        margin-bottom: 6px;
-        padding: 6px 10px;
-        font-weight: 600;
-        font-size: 12px;
-        background: rgba(92, 214, 255, 0.18);
-        border-color: rgba(92, 214, 255, 0.55);
-      }
-      #toDeckBtn:hover {
-        background: rgba(92, 214, 255, 0.3);
-      }
-      #toDeckBtn.active {
-        background: rgba(255, 173, 92, 0.24);
-        border-color: var(--warn);
-      }
       #err {
         position: fixed;
         left: 12px;
@@ -551,6 +178,7 @@
         display: none;
         z-index: 20;
       }
+      .immersive #ui,.immersive #hud {display:none;} #restoreUi {position:fixed;top:12px;right:12px;z-index:30;} #restoreUi[hidden]{display:none;} canvas{touch-action:none;}
     </style>
     <script type="importmap">
       {
@@ -568,7 +196,7 @@
       <div class="panel-header">
         <span class="title">Endless Ocean</span>
         <div class="header-actions">
-          <button id="audioBtn" title="Toggle procedural ocean audio">
+          <button id="audioBtn" title="Toggle ocean audio">
             Audio: Off
           </button>
           <button id="toggleUi" title="Collapse panel">Hide</button>
@@ -577,14 +205,13 @@
 
       <div class="panel-body">
         <div id="hint">
-          Drag to orbit · Scroll zoom · E boards 3rd-person deck · WASD walks on
-          deck · Space or Click water to Cast &amp; Reel!
+          Drag to look · Scroll to zoom · H hides interface · WASD steers a working vessel.
         </div>
 
         <div class="section">
-          <div class="section-title">Camera &amp; Deck</div>
-          <button id="toDeckBtn" title="Switch to 3rd-person deck view (Hotkey: E)">
-            To Deck · 3rd Person (E)
+          <div class="section-title">Observation</div>
+          <button id="toDeckBtn" title="Onboard view (E)">
+            Onboard view
           </button>
           <div class="btn-row">
             <button id="camRail" data-cam="rail">1 · Rail</button>
@@ -593,11 +220,8 @@
             </button>
             <button id="camSea" data-cam="sea">3 · Sea</button>
           </div>
+          <div class="btn-row"><button id="camWater" data-cam="water">Waterline</button><button id="cinematicBtn">Cinematic</button><button id="immersiveBtn">Immersion</button></div>
           <label>Follow boat <input id="fol" type="checkbox" checked /></label>
-          <label
-            >Auto-Fish (Idle)
-            <input id="autoFishChk" type="checkbox"
-          /></label>
           <label
             >Field of view
             <input id="fov" type="range" min="32" max="90" step="1" value="48"
@@ -724,78 +348,8 @@
       </div>
     </div>
 
-    <div id="deckPrompt"></div>
-    <div id="fishCallout"></div>
-
-    <!-- Deck Storage & Crafting Inspector (Cooler / Storebox / Bench) -->
-    <div id="storageModal">
-      <div class="modal-header">
-        <div class="modal-tabs">
-          <button id="tabCooler" data-tab="cooler" class="active">
-            Fish Cooler
-          </button>
-          <button id="tabStorebox" data-tab="storebox">
-            Materials Storebox
-          </button>
-          <button id="tabBench" data-tab="workbench">Crafting Bench</button>
-        </div>
-        <button id="closeStorageBtn" title="Close (Esc)">Close</button>
-      </div>
-      <div class="modal-sub">
-        <span id="storageSubLeft">Insulated Stern Ice Chest</span>
-        <span id="storageSubRight">0 fish · 0.0 kg</span>
-      </div>
-      <div id="storageList" class="storage-list"></div>
-    </div>
-
-    <!-- Stardew Valley Style Vertical Catch-Bar Minigame -->
-    <div id="stardewBar">
-      <div class="sd-track">
-        <div id="sdCatchBar"></div>
-        <div id="sdChest">
-          <svg width="20" height="17" viewBox="0 0 20 17" fill="none">
-            <rect x="1" y="6" width="18" height="10" rx="2" fill="#c97a2b" stroke="#4a2508" stroke-width="1.5"/>
-            <path d="M1 6C1 3.2 4.5 1.5 10 1.5C15.5 1.5 19 3.2 19 6H1Z" fill="#e69d38" stroke="#4a2508" stroke-width="1.5"/>
-            <rect x="8" y="5" width="4" height="4" rx="1" fill="#ffe46b" stroke="#4a2508" stroke-width="1"/>
-          </svg>
-          <div class="sd-chest-bar"><div id="sdChestFill"></div></div>
-        </div>
-        <div id="sdFish">
-          <svg width="24" height="20" viewBox="0 0 24 20" fill="none">
-            <path d="M22 10C18.5 5 12.5 3.5 7.5 6.5L2 3.5L3.8 10L2 16.5L7.5 13.5C12.5 16.5 18.5 15 22 10Z" fill="#ffd15c" stroke="#2c1d0b" stroke-width="1.6" stroke-linejoin="round"/>
-            <circle cx="17.2" cy="8.8" r="1.5" fill="#1b140a"/>
-          </svg>
-        </div>
-      </div>
-      <div class="sd-prog-wrap">
-        <div id="sdProgFill"></div>
-      </div>
-    </div>
-
-    <div id="fishHud">
-      <div class="fish-hud-top">
-        <span id="fishStatus">Ready to cast</span>
-        <span id="fishDist" class="muted"></span>
-      </div>
-      <div id="fishMeterWrap">
-        <div id="fishMeterFill"></div>
-      </div>
-      <div class="fish-hud-actions">
-        <button id="hudFishBtn">Hold Space / Click Water: Cast</button>
-        <button id="hudResetBtn" title="Reel in / reset line (Hotkey: R)">
-          Reset (R)
-        </button>
-      </div>
-    </div>
-
+    <button id="restoreUi" hidden>Show controls</button>
     <div id="hud">
-      <div class="hud-storage-btns">
-        <button id="hudCoolerBtn" title="Open Fish Cooler">Cooler: 0</button>
-        <button id="hudStoreboxBtn" title="Open Materials Storebox">
-          Storebox: 2
-        </button>
-      </div>
-      <div id="catchSummary">Catch: 0 fish (0.0 kg) · Salvage: 2</div>
       <div id="bt">0.0 kn · pitch 0.0° · roll 0.0°</div>
       <div id="pos" class="muted">drift 0 m, 0 m</div>
       <div id="fps" class="muted">initializing…</div>

@@ -2,7 +2,6 @@ import * as THREE from "three";
 import { createOceanSystem, SKY_GLSL } from "./ocean.js";
 import { createBoatSystem, DECK_BOUNDS } from "./boat.js";
 import { createAudioSystem } from "./audio.js";
-import { createFishermanSystem } from "./fisherman.js";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("c");
@@ -47,7 +46,6 @@ scene.add(ocean.rainMesh);
 const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy?.() || 4);
 const boat = createBoatSystem(scene, ocean, maxAniso);
 const audio = createAudioSystem();
-const fisherman = createFishermanSystem(scene, boat, ocean, audio);
 
 // ---- Lighting & Tight Boat-Tracking Shadows ----
 const keyLight = new THREE.DirectionalLight(0xffffff, 2.8);
@@ -102,554 +100,27 @@ function refreshEnvironment() {
   scene.environment = envRT.texture;
 }
 
-// ---- Waypoint Beacon & Zero-Allocation Tow Line ----
-const wpMarker = new THREE.Group();
-wpMarker.visible = false;
-scene.add(wpMarker);
-const wpRing = new THREE.Mesh(
-  new THREE.RingGeometry(1.3, 1.95, 32).rotateX(-Math.PI / 2),
-  new THREE.MeshBasicMaterial({
-    color: 0x5cd6ff,
-    transparent: true,
-    opacity: 0.85,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  }),
-);
-const wpCore = new THREE.Mesh(
-  new THREE.CylinderGeometry(0.1, 0.1, 2.2, 10),
-  new THREE.MeshBasicMaterial({
-    color: 0x9cf2ff,
-    transparent: true,
-    opacity: 0.72,
-    depthWrite: false,
-  }),
-);
-wpCore.position.y = 1.1;
-wpMarker.add(wpRing, wpCore);
-
-const towPositions = new Float32Array(6);
-const towGeo = new THREE.BufferGeometry();
-const towPosAttr = new THREE.BufferAttribute(towPositions, 3);
-towGeo.setAttribute("position", towPosAttr);
-const towLine = new THREE.Line(
-  towGeo,
-  new THREE.LineBasicMaterial({
-    color: 0x66eeff,
-    transparent: true,
-    opacity: 0.7,
-  }),
-);
-towLine.visible = false;
-towLine.frustumCulled = false;
-scene.add(towLine);
-
-// ---- Exterior Camera Presets & 3rd-Person On-Deck Camera ----
-const CAM_PRESETS = {
-  rail: { dist: 18.5, pitch: 0.21, lookY: 2.5 },
-  idle: { dist: 42, pitch: 0.24, lookY: 2.2 },
-  sea: { dist: 105, pitch: 0.29, lookY: 2.0 },
-};
-
-let camPreset = "idle";
-let onDeck = false;
-let yaw = 0.68;
-let pitch = CAM_PRESETS.idle.pitch;
-let dist = CAM_PRESETS.idle.dist;
-let targetDist = dist;
-let targetPitch = pitch;
-let lookY = CAM_PRESETS.idle.lookY;
-const camTarget = new THREE.Vector3();
-
-// 3rd-Person On-Deck Orbit Camera around the Fisherman (in hullGroup local angles)
-const deckCam = {
-  yaw: 0.22, // 0 = behind fisherman looking aft (+Z) over stern rail
-  pitch: 0.3,
-  dist: 3.9,
-  targetDist: 3.9,
-};
-const _deckFocus = new THREE.Vector3();
-const _deckCamPos = new THREE.Vector3();
-const _deckUp = new THREE.Vector3();
-const _worldUp = new THREE.Vector3(0, 1, 0);
-const _stationMeshes = boat.stations.map((s) => s.mesh);
-let promptToastTimer = 0;
-
-// Current weather/day values cached for event handlers
-let curDayFactor = 0.8;
-let curRainAmt = 0;
-
-// ---- Deck Storage & Workbench Modal Controller ----
-let activeStorageTab = null; // 'cooler' | 'storebox' | 'workbench' | null
-let lastRenderedInvVersion = -1;
-
-function renderStorageModalContent() {
-  if (!activeStorageTab) return;
-  const inv = fisherman.inventory;
-  const listEl = $("storageList");
-  listEl.innerHTML = "";
-
-  for (const btn of document.querySelectorAll("[data-tab]")) {
-    btn.classList.toggle("active", btn.dataset.tab === activeStorageTab);
-  }
-
-  if (activeStorageTab === "cooler") {
-    const totalKg = inv.fish.reduce((s, f) => s + f.weightKg, 0);
-    $("storageSubLeft").textContent = "Insulated Stern Ice Chest (Fish Catch)";
-    $("storageSubRight").textContent =
-      `${inv.fish.length} fish · ${totalKg.toFixed(1)} kg`;
-
-    if (inv.fish.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "empty-note";
-      empty.textContent =
-        "No fish on ice yet — cast off the stern rail to fill the cooler!";
-      listEl.appendChild(empty);
-      return;
-    }
-
-    for (const item of inv.fish) {
-      const row = document.createElement("div");
-      row.className = "storage-row";
-      const hex = "#" + (item.col || 0x3b6d8c).toString(16).padStart(6, "0");
-      row.innerHTML = `
-        <div class="storage-row-left">
-          <span class="swatch-dot" style="background:${hex}"></span>
-          <div>
-            <div class="item-name">${item.species}</div>
-            <div class="item-desc">Fresh on crushed ice · Catch #${item.id}</div>
-          </div>
-        </div>
-        <div style="display:flex;align-items:center;gap:8px;">
-          ${item.perfect ? '<span class="badge-perfect">★ Perfect</span>' : ""}
-          <span class="badge-qty">${item.weightKg.toFixed(1)} kg</span>
-        </div>
-      `;
-      listEl.appendChild(row);
-    }
-  } else if (activeStorageTab === "storebox") {
-    const totalParts = inv.materials.reduce((s, m) => s + m.count, 0);
-    $("storageSubLeft").textContent =
-      "Iron-Bound Sea Chest (Salvaged Parts & Materials)";
-    $("storageSubRight").textContent =
-      `${inv.materials.length} types · ${totalParts} total`;
-
-    if (inv.materials.length === 0) {
-      const empty = document.createElement("div");
-      empty.className = "empty-note";
-      empty.textContent =
-        "Storebox is empty — capture golden Salvage Chests while fishing or click drifting crates near the hull.";
-      listEl.appendChild(empty);
-      return;
-    }
-
-    for (const mat of inv.materials) {
-      const row = document.createElement("div");
-      row.className = "storage-row";
-      row.innerHTML = `
-        <div>
-          <div class="item-name">${mat.name}</div>
-          <div class="item-desc">${mat.desc}</div>
-        </div>
-        <span class="badge-qty">×${mat.count}</span>
-      `;
-      listEl.appendChild(row);
-    }
-  } else if (activeStorageTab === "workbench") {
-    const totalParts = inv.materials.reduce((s, m) => s + m.count, 0);
-    $("storageSubLeft").textContent =
-      "Port-Side Repair & Crafting Bench";
-    $("storageSubRight").textContent = `${totalParts} materials in Storebox`;
-
-    const sysRows = [
-      ["Diesel Engine", boat.systems.engine, "Requires valves, gaskets & fuel line"],
-      ["Hull & Bilge", boat.systems.bilge, "Requires oak planking & hull plates"],
-      ["Deck & Bridge Lights", boat.systems.lights, "Requires tinned wire & stator coil"],
-      ["Marine Radar", boat.systems.radar, "Requires stator coil & tinned wire"],
-    ];
-    for (const [label, status, note] of sysRows) {
-      const row = document.createElement("div");
-      row.className = "storage-row";
-      row.innerHTML = `
-        <div>
-          <div class="item-name">${label}</div>
-          <div class="item-desc">${note}</div>
-        </div>
-        <span class="badge-qty" style="text-transform:capitalize">${status}</span>
-      `;
-      listEl.appendChild(row);
-    }
-  }
-}
-
-function openStorageModal(tab) {
-  activeStorageTab = tab;
-  boat.storageLids.coolerOpen = tab === "cooler";
-  boat.storageLids.storeboxOpen = tab === "storebox";
-  $("storageModal").classList.add("visible");
-  lastRenderedInvVersion = fisherman.inventory.version;
-  renderStorageModalContent();
-}
-
-function closeStorageModal() {
-  activeStorageTab = null;
-  boat.storageLids.coolerOpen = false;
-  boat.storageLids.storeboxOpen = false;
-  $("storageModal").classList.remove("visible");
-}
-
-function showDeckPrompt(text, duration = 0) {
-  const el = $("deckPrompt");
-  if (!text) {
-    el.classList.remove("visible");
-    return;
-  }
-  el.textContent = text;
-  el.classList.add("visible");
-  if (duration > 0) promptToastTimer = duration;
-}
-
-function setOnDeck(active) {
-  onDeck = active;
-  $("toDeckBtn").classList.toggle("active", onDeck);
-  $("toDeckBtn").textContent = onDeck
-    ? "Leave Deck (E)"
-    : "To Deck · 3rd Person (E)";
-  if (onDeck) {
-    for (const btn of document.querySelectorAll("[data-cam]")) {
-      btn.classList.remove("active");
-    }
-    showDeckPrompt(
-      "3rd-Person Deck — WASD walk · Drag orbit · Click water or hold Space to Fish!",
-      3.8,
-    );
-  } else {
-    camera.up.set(0, 1, 0);
-    for (const btn of document.querySelectorAll("[data-cam]")) {
-      btn.classList.toggle("active", btn.dataset.cam === camPreset);
-    }
-    showDeckPrompt("");
-  }
-}
-
-function setCameraPreset(name) {
-  const p = CAM_PRESETS[name];
-  if (!p) return;
-  camPreset = name;
-  targetDist = p.dist;
-  targetPitch = p.pitch;
-  lookY = p.lookY;
-  if (onDeck) setOnDeck(false);
-  else {
-    for (const btn of document.querySelectorAll("[data-cam]")) {
-      btn.classList.toggle("active", btn.dataset.cam === name);
-    }
-  }
-}
-
-const raycaster = new THREE.Raycaster();
-const ptrNDC = new THREE.Vector2();
-const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-const hitPt = new THREE.Vector3();
-let ptrState = null;
-let waypoint = null;
-
-function screenToOcean(clientX, clientY, planeY = 0) {
-  const rect = canvas.getBoundingClientRect();
-  ptrNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-  ptrNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-  raycaster.setFromCamera(ptrNDC, camera);
-  dragPlane.constant = -planeY;
-  if (!raycaster.ray.intersectPlane(dragPlane, hitPt)) return null;
-  const h1 = ocean.getWaveHeight(hitPt.x, hitPt.z);
-  dragPlane.constant = -h1;
-  raycaster.ray.intersectPlane(dragPlane, hitPt);
-  return { x: hitPt.x, z: hitPt.z };
-}
-
-function findHoveredStation(clientX, clientY) {
-  const rect = canvas.getBoundingClientRect();
-  ptrNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-  ptrNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-  raycaster.setFromCamera(ptrNDC, camera);
-  const hits = raycaster.intersectObjects(_stationMeshes, true);
-  if (hits.length === 0) return null;
-  const id = hits[0].object.userData.stationId;
-  return boat.stations.find((s) => s.id === id) || null;
-}
-
-canvas.addEventListener("pointerdown", (e) => {
-  canvas.setPointerCapture(e.pointerId);
-  const fState = fisherman.fishing.state;
-
-  // During "!" Bite or active Stardew Catch-Bar minigame (Left Click), control the fishing bar directly!
-  if (e.button === 0 && (fState === "bite" || fState === "hooked")) {
-    fisherman.onActionDown(null, curDayFactor);
-    ptrState = {
-      mode: "stardewHold",
-      sx: e.clientX,
-      sy: e.clientY,
-      lx: e.clientX,
-      ly: e.clientY,
-      moved: false,
-    };
-    return;
-  }
-
-  if (onDeck) {
-    ptrState = {
-      mode: "deckOrbit",
-      sx: e.clientX,
-      sy: e.clientY,
-      lx: e.clientX,
-      ly: e.clientY,
-      moved: false,
-    };
-    return;
-  }
-
-  const rect = canvas.getBoundingClientRect();
-  ptrNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-  ptrNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-  raycaster.setFromCamera(ptrNDC, camera);
-
-  const hitBoat = raycaster.intersectObjects(boat.root.children, true).length > 0;
-  const pt = screenToOcean(e.clientX, e.clientY, boat.state.y);
-  const nearBoat =
-    pt && Math.hypot(pt.x - boat.state.x, pt.z - boat.state.z) < 12;
-
-  if ((hitBoat || nearBoat || e.shiftKey) && pt) {
-    waypoint = null;
-    ptrState = {
-      mode: "boat",
-      sx: e.clientX,
-      sy: e.clientY,
-      lx: e.clientX,
-      ly: e.clientY,
-      moved: false,
-      offX: boat.state.x - pt.x,
-      offZ: boat.state.z - pt.z,
-      tx: boat.state.x,
-      tz: boat.state.z,
-    };
-    canvas.style.cursor = "grabbing";
-  } else {
-    ptrState = {
-      mode: "orbit",
-      sx: e.clientX,
-      sy: e.clientY,
-      lx: e.clientX,
-      ly: e.clientY,
-      moved: false,
-    };
-  }
-});
-
-canvas.addEventListener("pointermove", (e) => {
-  if (!ptrState) {
-    if (onDeck) {
-      const st = findHoveredStation(e.clientX, e.clientY);
-      canvas.style.cursor = st ? "pointer" : "crosshair";
-      if (promptToastTimer <= 0) {
-        if (st?.id === "cooler") {
-          const n = fisherman.inventory.fish.length;
-          showDeckPrompt(`Fish Cooler (${n} fish on ice) — Click to open`);
-        } else if (st?.id === "storebox") {
-          const n = fisherman.inventory.materials.reduce((s, m) => s + m.count, 0);
-          showDeckPrompt(`Materials Storebox (${n} items) — Click to open`);
-        } else {
-          showDeckPrompt(st ? `${st.label} — ${st.hint}` : "");
-        }
-      }
-      return;
-    }
-    const rect = canvas.getBoundingClientRect();
-    ptrNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    ptrNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-    raycaster.setFromCamera(ptrNDC, camera);
-    const over = raycaster.intersectObjects(boat.root.children, true).length > 0;
-    canvas.style.cursor = over ? "grab" : "";
-    return;
-  }
-  if (Math.hypot(e.clientX - ptrState.sx, e.clientY - ptrState.sy) > 5) {
-    ptrState.moved = true;
-  }
-  if (ptrState.mode === "deckOrbit") {
-    deckCam.yaw -= (e.clientX - ptrState.lx) * 0.0055;
-    deckCam.pitch = Math.max(
-      0.08,
-      Math.min(1.12, deckCam.pitch + (e.clientY - ptrState.ly) * 0.0045),
-    );
-    ptrState.lx = e.clientX;
-    ptrState.ly = e.clientY;
-  } else if (ptrState.mode === "stardewHold") {
-    // Keep pointer purely dedicated to holding/feathering the Stardew green bar!
-    ptrState.lx = e.clientX;
-    ptrState.ly = e.clientY;
-  } else if (ptrState.mode === "boat") {
-    const pt = screenToOcean(e.clientX, e.clientY, boat.state.y);
-    if (pt) {
-      ptrState.tx = pt.x + ptrState.offX;
-      ptrState.tz = pt.z + ptrState.offZ;
-    }
-  } else {
-    yaw -= (e.clientX - ptrState.lx) * 0.005;
-    targetPitch = Math.min(
-      1.3,
-      Math.max(0.05, targetPitch + (e.clientY - ptrState.ly) * 0.004),
-    );
-    pitch = targetPitch;
-    ptrState.lx = e.clientX;
-    ptrState.ly = e.clientY;
-  }
-});
-
-canvas.addEventListener("pointerup", (e) => {
-  if (!ptrState) return;
-  if (ptrState.mode === "stardewHold") {
-    fisherman.onActionUp();
-  } else if (!ptrState.moved && ptrState.mode === "deckOrbit") {
-    const st = findHoveredStation(e.clientX, e.clientY);
-    if (st) {
-      if (st.id === "helm") {
-        setOnDeck(false);
-      } else if (st.id === "fishing") {
-        if (fisherman.fishing.state === "idle") {
-          fisherman.walkToFishingRailAndCast();
-          showDeckPrompt("Casting off the stern fishing rail!", 2.2);
-        } else {
-          fisherman.onActionDown(null, curDayFactor, curRainAmt);
-        }
-      } else if (st.id === "cooler") {
-        openStorageModal("cooler");
-      } else if (st.id === "storebox") {
-        openStorageModal("storebox");
-      } else if (st.id === "workbench") {
-        openStorageModal("workbench");
-      } else if (st.id === "engine") {
-        showDeckPrompt(
-          `Engine Hatch — Engine: ${boat.systems.engine} · Bilge: ${boat.systems.bilge} · Storebox parts: ${fisherman.fishing.stats.partsCount}`,
-          3.0,
-        );
-      }
-    } else {
-      // Check if player clicked a nearby drifting salvage crate/barrel in the water!
-      const rect = canvas.getBoundingClientRect();
-      ptrNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      ptrNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-      raycaster.setFromCamera(ptrNDC, camera);
-
-      const propMeshes = boat.props.map((p) => p.mesh);
-      const hitProps = raycaster.intersectObjects(propMeshes, true);
-      if (hitProps.length > 0) {
-        const hitObj = hitProps[0].object;
-        const propEntry = boat.props.find(
-          (p) => p.mesh === hitObj || p.mesh.children.includes(hitObj),
-        );
-        if (
-          propEntry &&
-          Math.hypot(propEntry.x - boat.state.x, propEntry.z - boat.state.z) < 42
-        ) {
-          const mat = fisherman.collectSalvageReward();
-          ocean.spawnRipple(propEntry.x, propEntry.z, 3.2);
-          const ang = Math.random() * Math.PI * 2;
-          propEntry.x = boat.state.x + Math.cos(ang) * 75;
-          propEntry.z = boat.state.z + Math.sin(ang) * 75;
-          showDeckPrompt(
-            `Salvaged ${mat.name} → stored in Materials Storebox!`,
-            2.8,
-          );
-          ptrState = null;
-          canvas.style.cursor = "";
-          return;
-        }
-      }
-
-      // Otherwise check if player clicked ocean water (beyond hull) to cast or jig!
-      const hitShip = raycaster.intersectObjects(boat.hullGroup.children, true).length > 0;
-      if (!hitShip) {
-        const pt = screenToOcean(e.clientX, e.clientY, 0);
-        if (pt && Math.hypot(pt.x - boat.state.x, pt.z - boat.state.z) < 55) {
-          fisherman.onActionDown(pt, curDayFactor, curRainAmt);
-        }
-      }
-    }
-  } else if (!ptrState.moved && ptrState.mode === "orbit") {
-    const pt = screenToOcean(e.clientX, e.clientY, 0);
-    if (pt && Math.hypot(pt.x - camera.position.x, pt.z - camera.position.z) < 550) {
-      ocean.spawnRipple(pt.x, pt.z, 3.2);
-      if (boat.systems.engine !== "dead") {
-        waypoint = { x: pt.x, z: pt.z };
-      }
-    }
-  }
-  ptrState = null;
-  canvas.style.cursor = "";
-});
-
-window.addEventListener(
-  "wheel",
-  (e) => {
-    if (onDeck) {
-      deckCam.targetDist = Math.min(
-        7.4,
-        Math.max(2.0, deckCam.targetDist * (1 + Math.sign(e.deltaY) * 0.08)),
-      );
-      return;
-    }
-    targetDist = Math.min(
-      260,
-      Math.max(11, targetDist * (1 + Math.sign(e.deltaY) * 0.08)),
-    );
-  },
-  { passive: true },
-);
-
-// ---- Keyboard ----
-const keys = {};
-const NAV_KEYS = new Set([
-  "KeyW",
-  "KeyA",
-  "KeyS",
-  "KeyD",
-  "ArrowUp",
-  "ArrowDown",
-  "ArrowLeft",
-  "ArrowRight",
-]);
-window.addEventListener("keydown", (e) => {
-  if (e.code === "Escape" && activeStorageTab) {
-    closeStorageModal();
-    return;
-  }
-  if (activeStorageTab) return;
-  if (NAV_KEYS.has(e.code)) {
-    e.preventDefault();
-    keys[e.code] = true;
-    if (!onDeck) waypoint = null;
-  } else if (e.code === "Space" || e.code === "KeyF") {
-    e.preventDefault();
-    if (!e.repeat) {
-      fisherman.onActionDown(null, curDayFactor, curRainAmt);
-    }
-  } else if (e.code === "KeyR") {
-    fisherman.cancelOrReelIn("Line retrieved — ready to cast");
-  } else if (e.code === "KeyE") {
-    setOnDeck(!onDeck);
-  } else if (e.code === "Digit1") {
-    setCameraPreset("rail");
-  } else if (e.code === "Digit2") {
-    setCameraPreset("idle");
-  } else if (e.code === "Digit3") {
-    setCameraPreset("sea");
-  }
-});
-window.addEventListener("keyup", (e) => {
-  if (NAV_KEYS.has(e.code)) keys[e.code] = false;
-  if (e.code === "Space" || e.code === "KeyF") {
-    fisherman.onActionUp();
-  }
-});
+// ---- Ocean observation cameras ----
+const CAM_PRESETS = {rail:{dist:18.5,pitch:0.21,lookY:2.5},idle:{dist:42,pitch:0.24,lookY:2.2},sea:{dist:105,pitch:0.29,lookY:2},water:{dist:32,pitch:0.02,lookY:0.2}};
+let camPreset="idle", onDeck=false, cinematic=false, yaw=0.68, pitch=0.24, targetPitch=pitch, dist=42, targetDist=dist, lookY=2.2;
+const camTarget=new THREE.Vector3(), deckPos=new THREE.Vector3(), deckLook=new THREE.Vector3();
+let deckYaw=0, deckPitch=0, pointer=null;
+let waypoint=null;
+function setOnDeck(active){onDeck=active; cinematic=false; $("toDeckBtn").classList.toggle("active",active); $("toDeckBtn").textContent=active?"Leave deck":"Onboard view"; $("cinematicBtn").classList.remove("active");}
+function setCameraPreset(name){const p=CAM_PRESETS[name];if(!p)return;setOnDeck(false);camPreset=name;targetDist=p.dist;targetPitch=p.pitch;lookY=p.lookY;document.querySelectorAll("[data-cam]").forEach(el=>el.classList.toggle("active",el.dataset.cam===name));}
+canvas.addEventListener("pointerdown",e=>{if(pointer)return;pointer={id:e.pointerId,x:e.clientX,y:e.clientY};canvas.setPointerCapture(e.pointerId);});
+canvas.addEventListener("pointermove",e=>{if(!pointer||pointer.id!==e.pointerId)return;let dx=e.clientX-pointer.x,dy=e.clientY-pointer.y;pointer.x=e.clientX;pointer.y=e.clientY;if(onDeck){deckYaw-=dx*0.005;deckPitch=THREE.MathUtils.clamp(deckPitch-dy*0.004,-0.65,0.65);}else{yaw-=dx*0.005;targetPitch=THREE.MathUtils.clamp(targetPitch+dy*0.004,-0.03,1.3);}});
+for(const event of ["pointerup","pointercancel","lostpointercapture"])canvas.addEventListener(event,e=>{if(pointer?.id===e.pointerId)pointer=null;});
+canvas.addEventListener("wheel",e=>{e.preventDefault();if(!onDeck)targetDist=THREE.MathUtils.clamp(targetDist*Math.exp(e.deltaY*0.001),15,160);},{passive:false});
+const keys={};
+window.addEventListener("keydown",e=>{if(/INPUT|SELECT|BUTTON|TEXTAREA/.test(e.target.tagName))return;if(["KeyW","KeyA","KeyS","KeyD","ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.code)){e.preventDefault();keys[e.code]=true;}if(e.repeat)return;if(e.code==="KeyE")setOnDeck(!onDeck);if(e.code==="KeyH")toggleImmersion();if(e.code==="Digit1")setCameraPreset("rail");if(e.code==="Digit2")setCameraPreset("idle");if(e.code==="Digit3")setCameraPreset("sea");});
+window.addEventListener("keyup",e=>{delete keys[e.code];});
+window.addEventListener("blur",()=>{for(const k of Object.keys(keys))delete keys[k];});
+function toggleImmersion(){const hidden=document.body.classList.toggle("immersive");$("restoreUi").hidden=!hidden;}
+$("restoreUi").onclick=toggleImmersion;
+$("immersiveBtn").onclick=toggleImmersion;
+$("cinematicBtn").onclick=()=>{const next=!cinematic;setOnDeck(false);cinematic=next;$("cinematicBtn").classList.toggle("active",next);};
+$("camWater").onclick=()=>setCameraPreset("water");
 
 // ---- Weather & Time-of-Day ----
 const WEATHER = {
@@ -701,40 +172,10 @@ $("toDeckBtn").onclick = () => setOnDeck(!onDeck);
 $("camRail").onclick = () => setCameraPreset("rail");
 $("camIdle").onclick = () => setCameraPreset("idle");
 $("camSea").onclick = () => setCameraPreset("sea");
-$("autoFishChk").onchange = (e) => {
-  fisherman.fishing.autoFish = e.target.checked;
-};
 $("fov").oninput = (e) => {
   camera.fov = +e.target.value;
   camera.updateProjectionMatrix();
 };
-
-const hudFishBtn = $("hudFishBtn");
-hudFishBtn.addEventListener("pointerdown", (e) => {
-  e.preventDefault();
-  fisherman.onActionDown(null, curDayFactor, curRainAmt);
-});
-window.addEventListener("pointerup", () => {
-  if (fisherman.fishing.state === "charging" || fisherman.fishing.minigame.holding) {
-    fisherman.onActionUp();
-  }
-});
-$("hudResetBtn").onclick = () => {
-  fisherman.cancelOrReelIn("Line retrieved — ready to cast");
-};
-
-$("tabCooler").onclick = () => openStorageModal("cooler");
-$("tabStorebox").onclick = () => openStorageModal("storebox");
-$("tabBench").onclick = () => openStorageModal("workbench");
-$("closeStorageBtn").onclick = () => closeStorageModal();
-$("hudCoolerBtn").onclick = () =>
-  activeStorageTab === "cooler"
-    ? closeStorageModal()
-    : openStorageModal("cooler");
-$("hudStoreboxBtn").onclick = () =>
-  activeStorageTab === "storebox"
-    ? closeStorageModal()
-    : openStorageModal("storebox");
 
 function syncSystemSelects() {
   $("sysEngine").value = boat.systems.engine;
@@ -805,104 +246,6 @@ $("wx").onchange = (e) => {
   envDirtyTimer = 0;
 };
 
-function updateFishingHud() {
-  const f = fisherman.fishing;
-  const m = f.minigame;
-  const showHud = onDeck || f.autoFish || f.state !== "idle";
-  const hudEl = $("fishHud");
-  hudEl.classList.toggle("visible", showHud);
-  hudEl.classList.toggle("bite-alert", f.state === "bite");
-
-  // Floating "MAX!" / "HIT!" / "PERFECT!" callout badge
-  const callEl = $("fishCallout");
-  if (f.calloutText) {
-    callEl.textContent = f.calloutText;
-    callEl.classList.add("visible");
-  } else {
-    callEl.classList.remove("visible");
-  }
-
-  // Stardew Valley Vertical Catch-Bar Minigame widget
-  const sdBar = $("stardewBar");
-  if (f.state === "hooked") {
-    sdBar.classList.add("visible");
-    sdBar.classList.toggle("escaping", !m.onFish);
-
-    const catchBar = $("sdCatchBar");
-    catchBar.style.bottom = `${(m.barPos * 100).toFixed(1)}%`;
-    catchBar.style.height = `${(m.barSize * 100).toFixed(1)}%`;
-    catchBar.classList.toggle("off-fish", !m.onFish);
-
-    const fishEl = $("sdFish");
-    fishEl.style.bottom = `${(m.fishPos * 100).toFixed(1)}%`;
-    const tiltDeg = Math.max(-28, Math.min(28, -m.fishVel * 26));
-    fishEl.style.transform = `translate(-50%, 50%) rotate(${tiltDeg.toFixed(1)}deg)`;
-
-    const chestEl = $("sdChest");
-    if (m.hasChest && !m.chestCaptured) {
-      chestEl.classList.add("visible");
-      chestEl.style.bottom = `${(m.chestPos * 100).toFixed(1)}%`;
-      $("sdChestFill").style.width = `${Math.round(m.chestProgress * 100)}%`;
-    } else {
-      chestEl.classList.remove("visible");
-    }
-
-    const progFill = $("sdProgFill");
-    const pct = Math.round(m.progress * 100);
-    progFill.style.height = `${pct}%`;
-    progFill.style.background =
-      m.progress < 0.3 ? "#ff5252" : m.progress < 0.65 ? "#ffca48" : "#58e878";
-  } else {
-    sdBar.classList.remove("visible");
-  }
-
-  if (showHud) {
-    $("fishStatus").textContent = f.statusText;
-    const meterWrap = $("fishMeterWrap");
-    const meterFill = $("fishMeterFill");
-
-    if (f.state === "charging") {
-      meterWrap.classList.add("visible");
-      const pct = Math.round(f.charge * 100);
-      meterFill.style.width = `${pct}%`;
-      meterFill.style.background =
-        f.charge > 0.9 ? "#58e878" : f.charge > 0.55 ? "#ffca48" : "#5cd6ff";
-      $("fishDist").textContent = `${pct}%`;
-      hudFishBtn.textContent = "Release to Cast!";
-    } else if (f.state === "hooked") {
-      meterWrap.classList.remove("visible");
-      $("fishDist").textContent = `${Math.round(m.progress * 100)}%`;
-      hudFishBtn.textContent = "Hold / Feather Space or Mouse: Lift Green Bar";
-    } else {
-      meterWrap.classList.remove("visible");
-      $("fishDist").textContent = f.autoFish ? "AUTO" : "";
-      if (f.state === "idle") {
-        hudFishBtn.textContent = "Hold Space / Click Water: Cast";
-      } else if (f.state === "bite") {
-        hudFishBtn.textContent = "HIT '!' — Click / Space NOW!";
-      } else if (f.state === "waiting") {
-        hudFishBtn.textContent = "Twitch Lure (Space)";
-      } else if (f.state === "landed") {
-        hudFishBtn.textContent = "Stow Catch (Space)";
-      } else {
-        hudFishBtn.textContent = "Casting…";
-      }
-    }
-  }
-
-  const fishCount = fisherman.inventory.fish.length;
-  const matCount = fisherman.inventory.materials.reduce((s, x) => s + x.count, 0);
-  $("hudCoolerBtn").textContent = `Cooler: ${fishCount}`;
-  $("hudStoreboxBtn").textContent = `Storebox: ${matCount}`;
-  $("catchSummary").textContent =
-    `Catch: ${fishCount} fish (${f.stats.totalKg.toFixed(1)} kg) · Salvage: ${matCount}`;
-
-  if (activeStorageTab && fisherman.inventory.version !== lastRenderedInvVersion) {
-    lastRenderedInvVersion = fisherman.inventory.version;
-    renderStorageModalContent();
-  }
-}
-
 // ---- Resize ----
 function resize() {
   renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -928,8 +271,7 @@ function frame(now) {
     $("sun").value = hour.toFixed(1);
   }
 
-  const wk = 1 - Math.exp(-dt * 0.35);
-  for (let i = 0; i < 6; i++) wxNow[i] += (wxTgt[i] - wxNow[i]) * wk;
+  for (let i = 0; i < 6; i++) { const rate=i<3?0.35:(wxTgt[i]>wxNow[i]?0.055:0.018); wxNow[i]+=(wxTgt[i]-wxNow[i])*(1-Math.exp(-dt*rate)); }
   ocean.uniforms.uCloud.value = wxNow[0];
   ocean.uniforms.uFogK.value = wxNow[1];
   ocean.uniforms.uRain.value = wxNow[2];
@@ -938,8 +280,6 @@ function frame(now) {
     1,
     Math.max(0, (ocean.uniforms.uSun.value.y + 0.08) / 0.38),
   );
-  curDayFactor = dayFactor;
-  curRainAmt = wxNow[2];
 
   ocean.rainUniforms.uTint.value.set(
     0.08 + 0.6 * dayFactor,
@@ -961,8 +301,7 @@ function frame(now) {
       Math.sin(driftT * c + p * 0.7)) /
     3;
 
-  const rot = wob(0.05, 0.083, 0.021, 0) * 0.42 * vari;
-  ocean.uniforms.uRot.value.set(Math.cos(rot), Math.sin(rot));
+  ocean.uniforms.uRot.value.set(1, 0); // fixed wave headings preserve phase continuity
   ocean.uniforms.uAmp.value = Math.max(
     0.15,
     baseAmp * wxNow[3] * (1 + wob(0.09, 0.047, 0.131, 1.3) * 0.45 * vari),
@@ -984,158 +323,34 @@ function frame(now) {
     const rz = boat.state.z;
     boat.rebaseOrigin(rx, rz);
     ocean.rebaseOrigin(rx, rz);
-    fisherman.rebaseOrigin(rx, rz);
     camTarget.x -= rx;
     camTarget.z -= rz;
     if (waypoint) {
       waypoint.x -= rx;
       waypoint.z -= rz;
     }
-    if (ptrState && ptrState.mode === "boat") {
-      ptrState.tx -= rx;
-      ptrState.tz -= rz;
-    }
   }
 
-  ocean.updateWaves(dt * windSpeed, boat.state.x, boat.state.z);
+  ocean.updateWaves(dt, boat.state.x, boat.state.z);
 
   const fwdKey = keys.KeyW || keys.ArrowUp ? 1 : 0;
   const revKey = keys.KeyS || keys.ArrowDown ? 1 : 0;
   const leftKey = keys.KeyA || keys.ArrowLeft ? 1 : 0;
   const rightKey = keys.KeyD || keys.ArrowRight ? 1 : 0;
-  const towing = !onDeck && ptrState && ptrState.mode === "boat" && ptrState.moved;
-
-  // Step boat physics first so hullGroup world matrix is fresh for fisherman & bobber line
-  boat.step(
-    dt,
-    {
-      throttle: onDeck ? 0 : fwdKey - revKey * 0.55,
-      steer: onDeck ? 0 : leftKey - rightKey,
-      manual: !onDeck && !!(fwdKey || revKey || leftKey || rightKey),
-      waypoint,
-      onWaypointReached: () => {
-        waypoint = null;
-      },
-      towTarget: towing ? { x: ptrState.tx, z: ptrState.tz } : null,
-    },
-    dayFactor,
-    windSpeed * (1 + wxNow[2] * 0.8),
-  );
-
-  // Compute local deck movement vector relative to 3rd-person deckCam.yaw
-  let moveLocalX = 0;
-  let moveLocalZ = 0;
-  if (onDeck) {
-    const moveFwd = fwdKey - revKey;
-    const moveRight = rightKey - leftKey;
-    if (moveFwd !== 0 || moveRight !== 0) {
-      const sy = Math.sin(deckCam.yaw);
-      const cy = Math.cos(deckCam.yaw);
-      moveLocalX = moveFwd * sy - moveRight * cy;
-      moveLocalZ = moveFwd * cy + moveRight * sy;
-    }
-    if (promptToastTimer > 0) {
-      promptToastTimer -= dt;
-      if (promptToastTimer <= 0) showDeckPrompt("");
-    }
-  }
-
-  fisherman.update(dt, {
-    moveLocalX,
-    moveLocalZ,
-    dayFactor,
-    rainAmt: wxNow[2],
-  });
-
-  if (waypoint) {
-    wpMarker.visible = true;
-    wpMarker.position.set(
-      waypoint.x,
-      ocean.getWaveHeight(waypoint.x, waypoint.z) + 0.15,
-      waypoint.z,
-    );
-    wpRing.scale.setScalar(1 + 0.15 * Math.sin(ocean.uniforms.uTime.value * 4));
-  } else {
-    wpMarker.visible = false;
-  }
-
-  if (towing) {
-    towLine.visible = true;
-    const ty = ocean.getWaveHeight(ptrState.tx, ptrState.tz) + 0.2;
-    towPosAttr.setXYZ(0, boat.state.x, boat.state.y + 1.1, boat.state.z);
-    towPosAttr.setXYZ(1, ptrState.tx, ty, ptrState.tz);
-    towPosAttr.needsUpdate = true;
-  } else {
-    towLine.visible = false;
-  }
-
-  // ---- 3rd-Person On-Deck Camera vs Exterior Orbit Camera ----
-  if (onDeck) {
-    deckCam.dist += (deckCam.targetDist - deckCam.dist) * Math.min(1, dt * 8);
+  boat.step(dt,{throttle:fwdKey-revKey*0.55,steer:leftKey-rightKey,manual:!!(fwdKey||revKey||leftKey||rightKey),waypoint:null,towTarget:null},dayFactor,windSpeed*(1+wxNow[2]*0.8));
+  if(onDeck){
     boat.root.updateMatrixWorld(true);
-
-    const p = fisherman.player;
-    const fState = fisherman.fishing.state;
-    // Slight over-the-shoulder framing shift so fisherman + bent rod + bobber read clearly
-    const shoulderRight = fState !== "idle" ? -0.32 : -0.18;
-    const lookAheadZ = fState !== "idle" ? 1.15 : 0.45;
-    const sy = Math.sin(deckCam.yaw);
-    const cy = Math.cos(deckCam.yaw);
-
-    _deckFocus.set(
-      p.x - cy * shoulderRight + sy * lookAheadZ,
-      DECK_BOUNDS.floorY + 1.38,
-      p.z + sy * shoulderRight + cy * lookAheadZ,
-    );
-
-    const cp = Math.cos(deckCam.pitch);
-    const sp = Math.sin(deckCam.pitch);
-    _deckCamPos.set(
-      p.x - cy * shoulderRight - sy * cp * deckCam.dist,
-      Math.max(DECK_BOUNDS.floorY + 0.65, DECK_BOUNDS.floorY + 1.38 + sp * deckCam.dist),
-      p.z + sy * shoulderRight - cy * cp * deckCam.dist,
-    );
-
-    boat.hullGroup.localToWorld(_deckFocus);
-    boat.hullGroup.localToWorld(_deckCamPos);
-
-    // Ensure 3rd-person camera never dips into an exterior ocean swell if orbiting outside the rail
-    const waveFloor = ocean.getWaveHeight(_deckCamPos.x, _deckCamPos.z) + 1.1;
-    if (_deckCamPos.y < waveFloor) _deckCamPos.y = waveFloor;
-
-    _deckUp.set(0, 1, 0).transformDirection(boat.hullGroup.matrixWorld);
-    camera.up.copy(_worldUp).lerp(_deckUp, 0.28).normalize();
-
-    camera.position.lerp(_deckCamPos, Math.min(1, dt * 11));
-    if (boat.state.slam > 0.25) {
-      const jolt = (boat.state.slam - 0.25) * 0.07;
-      camera.position.x += (Math.random() - 0.5) * jolt;
-      camera.position.y += (Math.random() - 0.5) * jolt;
-    }
-    camera.lookAt(_deckFocus);
-  } else {
-    dist += (targetDist - dist) * Math.min(1, dt * 6);
-    pitch += (targetPitch - pitch) * Math.min(1, dt * 6);
-
-    if ($("fol").checked) {
-      const k = Math.min(1, dt * 3.8);
-      // In 1 · Rail preset, bias focus toward the aft deck so fisherman + rod are framed nicely
-      const sternBias = camPreset === "rail" ? 6.8 : 0;
-      const tx = boat.state.x + Math.sin(boat.state.h) * sternBias;
-      const tz = boat.state.z + Math.cos(boat.state.h) * sternBias;
-      camTarget.x += (tx - camTarget.x) * k;
-      camTarget.z += (tz - camTarget.z) * k;
-      camTarget.y += (boat.state.y + lookY - camTarget.y) * Math.min(1, dt * 2.5);
-    }
-
-    const camX = camTarget.x + dist * Math.cos(pitch) * Math.sin(yaw);
-    const camZ = camTarget.z + dist * Math.cos(pitch) * Math.cos(yaw);
-    const minCamY = ocean.getWaveHeight(camX, camZ) + 1.8;
-    const camY = Math.max(minCamY, camTarget.y + dist * Math.sin(pitch));
-
-    camera.up.set(0, 1, 0);
-    camera.position.set(camX, camY, camZ);
-    camera.lookAt(camTarget.x, camTarget.y, camTarget.z);
+    deckPos.set(0,DECK_BOUNDS.floorY+1.65,9.3);
+    deckLook.copy(deckPos).add(new THREE.Vector3(Math.sin(deckYaw)*Math.cos(deckPitch)*20,Math.sin(deckPitch)*20,Math.cos(deckYaw)*Math.cos(deckPitch)*20));
+    boat.hullGroup.localToWorld(deckPos);boat.hullGroup.localToWorld(deckLook);
+    camera.position.copy(deckPos);camera.up.set(0,1,0);camera.lookAt(deckLook);
+  }else{
+    if(cinematic)yaw+=dt*0.025;
+    const k=1-Math.exp(-dt*4);
+    dist+=(targetDist-dist)*k;pitch+=(targetPitch-pitch)*k;
+    if($("fol").checked){camTarget.x+=(boat.state.x-camTarget.x)*k;camTarget.z+=(boat.state.z-camTarget.z)*k;camTarget.y+=(boat.state.y+lookY-camTarget.y)*k;}
+    const x=camTarget.x+dist*Math.cos(pitch)*Math.sin(yaw),z=camTarget.z+dist*Math.cos(pitch)*Math.cos(yaw);
+    camera.position.set(x,Math.max(ocean.getWaveHeight(x,z)+(camPreset==="water"?0.45:1.8),camTarget.y+dist*Math.sin(pitch)),z);camera.up.set(0,1,0);camera.lookAt(camTarget);
   }
   ocean.dome.position.copy(camera.position);
 
@@ -1176,7 +391,6 @@ function frame(now) {
     engineMode: boat.systems.engine,
   });
 
-  updateFishingHud();
   renderer.render(scene, camera);
 
   // HUD & Adaptive Resolution

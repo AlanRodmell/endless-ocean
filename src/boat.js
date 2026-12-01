@@ -5,8 +5,6 @@ import {
   buildTrawlerModel,
   createGlowTexture,
 } from "./boatModel.js";
-import { boxGeoWorldUV } from "./materials.js";
-import { createFish, FISH_SPECIES } from "./fishModels.js";
 
 export { BOAT_DIMS, DECK_BOUNDS };
 
@@ -34,11 +32,6 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
   const {
     hullGroup,
     mats,
-    stations,
-    coolerLidPivot,
-    coolerFishContainer,
-    storeboxLidPivot,
-    storeboxPartMeshes,
     radarPivot,
     radarBar,
     glassMat,
@@ -50,37 +43,6 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
     searchlightMat,
     stackExhaustLocal,
   } = model;
-
-  // Smooth lid open/close targets for Fish Cooler & Materials Storebox
-  const storageLids = {
-    coolerOpen: false,
-    coolerPopTimer: 0,
-    storeboxOpen: false,
-    storeboxPopTimer: 0,
-  };
-
-  function syncStorageContents(fishItems, materialItems) {
-    // Populate up to 6 newest real 3D species meshes lying flat on the crushed ice!
-    coolerFishContainer.clear();
-    const maxShow = Math.min(6, fishItems.length);
-    for (let i = 0; i < maxShow; i++) {
-      const item = fishItems[i];
-      const key = FISH_SPECIES[item.speciesKey] ? item.speciesKey : "cod";
-      const fm = createFish(key, { scale: 0.22 });
-      // Lay fish flat on its side on the ice bed inside the 1.0m x 0.46m cooler tub
-      fm.rotation.set(Math.PI * 0.5, (i * 0.65 - 0.5) * 0.35, 0);
-      fm.position.set(
-        -0.31 + (i % 3) * 0.31,
-        Math.floor(i / 3) * 0.055,
-        i % 2 === 0 ? -0.07 : 0.07,
-      );
-      coolerFishContainer.add(fm);
-    }
-    const totalMatTypes = materialItems.length;
-    for (let i = 0; i < storeboxPartMeshes.length; i++) {
-      storeboxPartMeshes[i].visible = i < totalMatTypes;
-    }
-  }
 
   root.add(hullGroup);
   scene.add(root);
@@ -142,63 +104,6 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
   const _stackWorld = new THREE.Vector3();
   const _lampWorld = new THREE.Vector3();
 
-  // ---- Drifting Salvage / Buoy Test Props (PBR textured crates, ribbed drums & buoys) ----
-  const propsGroup = new THREE.Group();
-  scene.add(propsGroup);
-  const props = [];
-
-  const propDefs = [
-    { type: "crate", x: 18, z: -15, scale: 1.05 },
-    { type: "barrel", x: -25, z: -20, scale: 0.95 },
-    { type: "buoy", x: 32, z: 22, scale: 1.15 },
-    { type: "crate", x: -18, z: 28, scale: 0.9 },
-  ];
-
-  for (const d of propDefs) {
-    const m = new THREE.Group();
-    if (d.type === "crate") {
-      const body = new THREE.Mesh(boxGeoWorldUV(1.15, 0.78, 1.15, 0.9), mats.crateWood);
-      body.castShadow = true;
-      body.receiveShadow = true;
-      m.add(body);
-    } else if (d.type === "barrel") {
-      const cyl = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.4, 0.4, 1.12, 14).rotateZ(Math.PI / 2),
-        mats.barrelBlue,
-      );
-      cyl.castShadow = true;
-      cyl.receiveShadow = true;
-      m.add(cyl);
-      for (const rx of [-0.22, 0.22]) {
-        const rib = new THREE.Mesh(
-          new THREE.TorusGeometry(0.405, 0.018, 8, 16).rotateY(Math.PI / 2),
-          mats.darkSteel,
-        );
-        rib.position.x = rx;
-        m.add(rib);
-      }
-    } else {
-      const sph = new THREE.Mesh(new THREE.SphereGeometry(0.55, 14, 12), mats.safetyOrange);
-      sph.castShadow = true;
-      sph.receiveShadow = true;
-      m.add(sph);
-      const lug = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.025, 8, 14), mats.galvanized);
-      lug.position.y = 0.55;
-      m.add(lug);
-    }
-    m.scale.setScalar(d.scale);
-    propsGroup.add(m);
-    props.push({
-      mesh: m,
-      x: d.x,
-      z: d.z,
-      y: 0,
-      vy: 0,
-      rotY: Math.random() * Math.PI * 2,
-      rippleT: Math.random() * 2,
-    });
-  }
-
   // ---- Vessel Systems State (starts damaged & adrift) ----
   const systems = {
     engine: "dead", // 'dead' | 'sputter' | 'repaired'
@@ -251,10 +156,6 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
     for (let i = 0; i < wake.length; i++) {
       wake[i].x -= dx;
       wake[i].z -= dz;
-    }
-    for (let i = 0; i < props.length; i++) {
-      props[i].x -= dx;
-      props[i].z -= dz;
     }
     for (let i = 0; i < SPRAY_N; i++) {
       if (sprayLife[i] > 0) {
@@ -536,18 +437,6 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
       radarBar.rotation.y += dt * 2.6;
     }
 
-    // Smoothly animate Fish Cooler & Materials Storebox hinged lids
-    if (storageLids.coolerPopTimer > 0) storageLids.coolerPopTimer -= dt;
-    if (storageLids.storeboxPopTimer > 0) storageLids.storeboxPopTimer -= dt;
-    const tgtCoolerRot =
-      storageLids.coolerOpen || storageLids.coolerPopTimer > 0 ? 1.15 : 0;
-    const tgtStoreRot =
-      storageLids.storeboxOpen || storageLids.storeboxPopTimer > 0 ? 1.18 : 0;
-    coolerLidPivot.rotation.x +=
-      (tgtCoolerRot - coolerLidPivot.rotation.x) * Math.min(1, dt * 9);
-    storeboxLidPivot.rotation.z +=
-      (tgtStoreRot - storeboxLidPivot.rotation.z) * Math.min(1, dt * 9);
-
     // ---- Lighting & Atmosphere on Boat ----
     flickerT += dt;
     const nightAmt = 1 - dayFactor;
@@ -691,36 +580,6 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
     }
     smokeGeo.attributes.position.needsUpdate = true;
 
-    // ---- Update Drifting Salvage Props ----
-    for (let i = 0; i < props.length; i++) {
-      const p = props[i];
-      const wf = ocean.sampleWaveField(p.x, p.z, _wf, 2);
-      p.x += (wf.vx * 0.45 + windX * 0.15) * dt;
-      p.z += (wf.vz * 0.45 + windZ * 0.15) * dt;
-
-      const dx = p.x - s.x;
-      const dz = p.z - s.z;
-      if (dx * dx + dz * dz > 120 * 120) {
-        const ang = Math.random() * Math.PI * 2;
-        const rad = 32 + Math.random() * 52;
-        p.x = s.x + Math.cos(ang) * rad;
-        p.z = s.z + Math.sin(ang) * rad;
-      }
-
-      const targetPy = wf.h - 0.05;
-      p.vy += ((targetPy - p.y) * 14 - p.vy * 4.5) * dt;
-      p.y += p.vy * dt;
-      p.rotY += dt * 0.15;
-
-      p.mesh.position.set(p.x, p.y, p.z);
-      p.mesh.rotation.set(wf.nz * 0.6, p.rotY, -wf.nx * 0.6);
-
-      p.rippleT -= dt;
-      if (p.rippleT <= 0) {
-        p.rippleT = 2.2 + Math.random() * 2.5;
-        ocean.spawnRipple(p.x, p.z, 2.4);
-      }
-    }
   }
 
   return {
@@ -729,10 +588,6 @@ export function createBoatSystem(scene, ocean, maxAnisotropy = 4) {
     mats,
     state,
     systems,
-    stations,
-    props,
-    storageLids,
-    syncStorageContents,
     applySystemsVisuals,
     rebaseOrigin,
     step,
