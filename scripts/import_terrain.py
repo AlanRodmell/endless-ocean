@@ -32,3 +32,19 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         try: f.result(); print("OK",futures[f],flush=True)
         except Exception as e: fail.append(futures[f]); print("FAILED",futures[f],e,flush=True)
 (root/"import-report.json").write_text(json.dumps({"requested":len(tasks),"failed":fail,"completed":len(tasks)-len(fail)},indent=2))
+
+# Marine vegetation: pinned CC0 GLB assets, validate binary headers before committing.
+veg=root.parent/"vegetation"
+models=json.loads((veg/"catalogue.json").read_text())
+results={}
+for model in models:
+    try:
+        path=veg/model["file"]
+        if not path.exists():
+            data=get(model["url"])
+            if data[:4]!=b"glTF" or len(data)<20: raise ValueError("Invalid GLB")
+            if int.from_bytes(data[8:12],"little")!=len(data): raise ValueError("Truncated GLB")
+            save(path,data)
+        results[model["file"]]={"status":"ok","bytes":path.stat().st_size}
+    except Exception as e: results[model["file"]]={"status":"failed","error":str(e)}
+(veg/"import-report.json").write_text(json.dumps(results,indent=2))
