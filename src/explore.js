@@ -2,7 +2,7 @@ import {starfishGeometry,urchinGeometry,archGeometry,kelpBladeGeometry} from './
 import * as THREE from 'three';
 import {createOceanSystem} from './ocean.js';
 import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js?v=0.2.9';
-const VERSION='0.2.15';
+const VERSION='0.2.16';
 const $=id=>document.getElementById(id),canvas=$('c');
 $('version').textContent=' / v'+VERSION;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,stencil:true});
@@ -77,10 +77,16 @@ rockMat.onBeforeCompile=shader=>{
  shader.vertexShader='varying vec3 deepPosition;\n'+shader.vertexShader.replace('#include <worldpos_vertex>','#include <worldpos_vertex>\n deepPosition=(modelMatrix*vec4(transformed,1.0)).xyz;');
  shader.fragmentShader='uniform float deepTime; varying vec3 deepPosition;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
  float strata=sin(deepPosition.y*3.8+deepPosition.x*.21+deepPosition.z*.12+sin(deepPosition.x*.17)*.8); strata=.55*strata+.45*pow(abs(strata),8.);
- float mottling=sin(deepPosition.x*.8+sin(deepPosition.z*.7)*2.)*sin(deepPosition.z*.93+deepPosition.y*.4);
+ vec2 sp=deepPosition.xz;
+ float mottling=sin(sp.x*.8+sin(sp.y*.7)*2.)*sin(sp.y*.93+deepPosition.y*.4);
+ float deposits=.5+.5*sin(sp.x*.12+sin(sp.y*.19)*2.3)*cos(sp.y*.15+sin(sp.x*.21));
+ float grit=fract(sin(dot(floor(sp*42.),vec2(127.1,311.7)))*43758.5453);
+ float grainFade=1.-smoothstep(.012,.05,max(length(dFdx(sp)),length(dFdy(sp))));
+ float flecks=(grit-.5)*grainFade;
+ float sedimentMix=smoothstep(.22,.78,deposits);
  float slope=1.-abs(normalize(cross(dFdx(deepPosition),dFdy(deepPosition))).y);
- vec3 sand=vec3(.32,.27,.19)*(1.+.16*mottling);
- vec3 stone=vec3(.16,.19,.17)*(1.+.22*strata+.12*mottling);
+ vec3 sand=mix(vec3(.23,.19,.135),vec3(.48,.39,.255),sedimentMix)*(1.+.14*mottling+.26*flecks);
+ vec3 stone=mix(vec3(.12,.145,.14),vec3(.29,.31,.27),sedimentMix)*(1.+.22*strata+.12*mottling+.18*flecks);
  diffuseColor.rgb=mix(diffuseColor.rgb,mix(sand,stone,smoothstep(.12,.55,slope)),.72);
  `).replace('#include <opaque_fragment>',`float a=sin(deepPosition.x*.38+sin(deepPosition.z*.31+deepTime*.7)*2.0+deepTime*.4);float b=sin(deepPosition.z*.45+sin(deepPosition.x*.29-deepTime*.5)*2.0);float c2=sin(deepPosition.x*.72-deepPosition.z*.41+deepTime*.31+sin(deepPosition.z*.55));float caustic=(pow(max(0.0,1.0-abs(a+b)),12.0)*.65+pow(max(0.0,1.0-abs(b+c2)),15.0)*.35)*exp(min(0.0,deepPosition.y)/32.0);outgoingLight+=vec3(.15,.36,.38)*caustic;\n#include <opaque_fragment>`);
 };
