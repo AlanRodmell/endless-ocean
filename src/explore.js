@@ -1,8 +1,8 @@
 import {starfishGeometry,urchinGeometry,archGeometry,kelpBladeGeometry} from './marineAssets.js?v=0.2.12';
 import * as THREE from 'three';
 import {createOceanSystem} from './ocean.js';
-import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js?v=0.2.9';
-const VERSION='0.2.17';
+import {floorHeight,discovery,zone,hash,habitat,habitatObjects} from './deepWorld.js?v=0.2.18';
+const VERSION='0.2.18';
 const $=id=>document.getElementById(id),canvas=$('c');
 $('version').textContent=' / v'+VERSION;
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true,stencil:true});
@@ -178,6 +178,20 @@ function addArches(group,i,j){
  const mesh=new THREE.InstancedMesh(archGeo,detailRock,items.length),obj=new THREE.Object3D();
  items.forEach(([x,z],k)=>{const y=floorHeight(x,z,seed),a=hash(i+k,j,seed+108)*Math.PI*2;obj.position.set(x,y-.45,z);obj.rotation.y=a;obj.scale.setScalar(1.3+hash(i,j+k,seed+109)*.8);obj.updateMatrix();mesh.setMatrixAt(k,obj.matrix);});group.add(mesh);
 }
+// Bedrock outcrops: partially buried, elongated and aligned with local strata.
+function addOutcrops(group,i,j){
+ if(i< -1||i>0||j< -1||j>0)return;
+ const items=[],obj=new THREE.Object3D(),col=new THREE.Color();
+ for(let k=0;k<90;k++){const x=(hash(k,31,seed+111)-.5)*96,z=(hash(k,32,seed+112)-.5)*96;
+ if(Math.floor(x/size)!==i||Math.floor(z/size)!==j)continue;
+ const slope=Math.hypot(floorHeight(x+1,z,seed)-floorHeight(x-1,z,seed),floorHeight(x,z+1,seed)-floorHeight(x,z-1,seed))*.5;
+ if(slope<.3&&hash(k,33,seed+113)<.65)continue;
+ const s=.35+2.1*hash(k,34,seed+114)**2;items.push({x,z,s,k});}
+ if(!items.length)return;
+ const mesh=new THREE.InstancedMesh(habitatAssets.rock[0],detailRock,items.length);
+ const shadows=new THREE.InstancedMesh(shadowGeo,shadowMat,items.length);
+ items.forEach(({x,z,s,k},n)=>{const y=floorHeight(x,z,seed);obj.position.set(x,y-.18*s,z);obj.rotation.set(.12*Math.sin(k),.5+.4*hash(k,35,seed+115),.12*Math.cos(k));obj.scale.set(s*1.55,s*.65,s*.75);obj.updateMatrix();mesh.setMatrixAt(n,obj.matrix);col.setHSL(.11,.1,.55+.35*hash(k,36,seed+116));mesh.setColorAt(n,col);obj.position.set(x,y+.06,z);obj.rotation.set(0,0,0);obj.scale.set(s*2.1,1,s*1.1);obj.updateMatrix();shadows.setMatrixAt(n,obj.matrix);});group.add(mesh,shadows);
+}
 function populateReef(group,i,j){
  if(Math.abs(i)>1||Math.abs(j)>1)return;
  const buckets=[[],[],[],[],[],[]],obj=new THREE.Object3D(),color=new THREE.Color();
@@ -190,7 +204,7 @@ function populateHabitat(key,i,j){
  const objects=habitatObjects(i,j,seed),group=new THREE.Group();
  for(const type of Object.keys(habitatAssets)){const items=objects.filter(o=>o.type===type);if(!items.length)continue;const [geo,mat]=habitatAssets[type],mesh=new THREE.InstancedMesh(geo,mat,items.length),obj=new THREE.Object3D();
  items.forEach((o,k)=>{obj.position.set(o.x,o.y+(type==='kelp'||type==='vent'?2.5*o.scale:.5),o.z);obj.scale.setScalar(o.scale);obj.rotation.set(0,k*2.4,type==='kelp'?.12:0);obj.updateMatrix();mesh.setMatrixAt(k,obj.matrix);});group.add(mesh);}
- addGravel(group,i,j);populateReef(group,i,j);addArches(group,i,j);scene.add(group);habitatMeshes.set(key,group);
+ addGravel(group,i,j);populateReef(group,i,j);addArches(group,i,j);addOutcrops(group,i,j);scene.add(group);habitatMeshes.set(key,group);
 }
 
 function stream(){const cx=Math.floor(pos.x/size),cz=Math.floor(pos.z/size);for(let i=cx-2;i<=cx+2;i++)for(let j=cz-2;j<=cz+2;j++){const key=i+':'+j;if(terrain.has(key))continue;
