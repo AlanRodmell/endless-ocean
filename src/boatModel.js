@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { createMaritimeMaterials, boxGeoWorldUV } from "./materials.js";
+import { createMaritimeMaterials, boxGeoWorldUV } from "./materials.js?v=0.15.1";
 
 // Real-world dimensions (meters) for a 24m coastal working trawler
 export const BOAT_DIMS = { L: 24.0, B: 6.8, D: 2.2, F: 1.45 };

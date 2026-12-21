@@ -1,12 +1,12 @@
 import * as THREE from "three";
-import {createSpectralBand} from "./spectral.js";
-import {groupAmplitudes,surfaceStatistics,blendStormSpectrum,stormChopBudget} from "./waveSpectrum.js";
-import {makeLabWaves} from "./waveLab.js";
-import {createOceanField} from "./oceanField.js";
-import {createOceanGpu} from "./oceanGpu.js";
-import {buildSeaSet,CASCADE_LENGTHS,REPEAT_PERIOD,slopeVarianceTable} from "./oceanSpectrum.js";
-import {createInteractionFoam} from "./interactionFoam.js";
-import {foamCascadeParams,positiveMod,FOAM_DECAY_ACTIVE,FOAM_DECAY_RESIDUAL,FOAM_RESIDUAL_RATE,FOAM_WIND_DRIFT} from "./foamMath.js";
+import {createSpectralBand} from "./spectral.js?v=0.15.1";
+import {groupAmplitudes,surfaceStatistics,blendStormSpectrum,stormChopBudget} from "./waveSpectrum.js?v=0.15.1";
+import {makeLabWaves} from "./waveLab.js?v=0.15.1";
+import {createOceanField} from "./oceanField.js?v=0.15.1";
+import {createOceanGpu} from "./oceanGpu.js?v=0.15.1";
+import {buildSeaSet,CASCADE_LENGTHS,REPEAT_PERIOD,slopeVarianceTable} from "./oceanSpectrum.js?v=0.15.1";
+import {createInteractionFoam} from "./interactionFoam.js?v=0.15.1";
+import {foamCascadeParams,positiveMod,FOAM_DECAY_ACTIVE,FOAM_DECAY_RESIDUAL,FOAM_RESIDUAL_RATE,FOAM_WIND_DRIFT} from "./foamMath.js?v=0.15.1";
 const INTERACT_SIZE = 256, INTERACT_EXTENT = 128;
 
 const FFT_SEED = 7;
@@ -222,7 +222,7 @@ export function createOceanSystem() {
       const disp=gpu.displacementTextures(),deriv=gpu.derivativeTextures();
       for(let i=0;i<4;i++){uniforms["uDisp"+i].value=disp[i];uniforms["uDeriv"+i].value=deriv[i];}
       try{
-        seaSync.worker=new Worker(new URL("./seaWorker.js",import.meta.url),{type:"module"});
+        seaSync.worker=new Worker(new URL("./seaWorker.js?v=0.15.1",import.meta.url),{type:"module"});
         seaSync.worker.onmessage=(e)=>onSeaBuilt(e.data);
         seaSync.worker.onerror=()=>{seaSync.worker=null;seaSync.building=false;};
       }catch{seaSync.worker=null;}

@@ -1,11 +1,11 @@
-import { runOptions, SCENARIOS } from "./runMode.js";
+import { runOptions, SCENARIOS } from "./runMode.js?v=0.15.1";
 import * as THREE from "three";
-import { createOceanSystem, SKY_GLSL } from "./ocean.js";
-import { detectOceanCaps, resolveOceanMode } from "./gpuCaps.js";
-import { createGpuTimer } from "./gpuTimer.js";
-import { windSeaParams, beaufort, G as GRAVITY, TAU } from "./oceanSpectrum.js";
-import { createBoatSystem, DECK_BOUNDS } from "./boat.js";
-import { createAudioSystem } from "./audio.js";
+import { createOceanSystem, SKY_GLSL } from "./ocean.js?v=0.15.1";
+import { detectOceanCaps, resolveOceanMode } from "./gpuCaps.js?v=0.15.1";
+import { createGpuTimer } from "./gpuTimer.js?v=0.15.1";
+import { windSeaParams, beaufort, G as GRAVITY, TAU } from "./oceanSpectrum.js?v=0.15.1";
+import { createBoatSystem, DECK_BOUNDS } from "./boat.js?v=0.15.1";
+import { createAudioSystem } from "./audio.js?v=0.15.1";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("c");

@@ -6,7 +6,7 @@
 // sample(x, z, out, iterations) matches the legacy ocean.sampleWaveField API:
 //   { h, nx, ny, nz, vx, vy, vz, compression }
 
-import { CASCADE_LENGTHS, BAND_INDEX, REPEAT_PERIOD, cascadeBands, buildCascade, seaSpectrum } from "./oceanSpectrum.js";
+import { CASCADE_LENGTHS, BAND_INDEX, REPEAT_PERIOD, cascadeBands, buildCascade, seaSpectrum } from "./oceanSpectrum.js?v=0.15.1";
 
 // Field layout per grid point.
 const F_H = 0, F_VY = 1, F_DX = 2, F_DZ = 3, F_VX = 4, F_VZ = 5, F_SX = 6, F_SZ = 7, F_DXX = 8, F_DZZ = 9, F_DXZ = 10;

@@ -1,11 +1,11 @@
 import * as THREE from "three";
-import { immersionForce, signedDrag, hullFroth } from "./hydrodynamics.js";
+import { immersionForce, signedDrag, hullFroth } from "./hydrodynamics.js?v=0.15.1";
 import {
   BOAT_DIMS,
   DECK_BOUNDS,
   buildTrawlerModel,
   createGlowTexture,
-} from "./boatModel.js";
+} from "./boatModel.js?v=0.15.1";
 
 export { BOAT_DIMS, DECK_BOUNDS };
 

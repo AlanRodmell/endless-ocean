@@ -1,8 +1,8 @@
 import * as THREE from "three";
-import { DECK_BOUNDS, hullHalfBeamAt } from "./boatModel.js";
-import { createFishSchoolSystem } from "./fishAI.js";
-import { TrawlermanCharacter } from "./trawlerman.js";
-import { createFish, FISH_SPECIES } from "./fishModels.js";
+import { DECK_BOUNDS, hullHalfBeamAt } from "./boatModel.js?v=0.15.1";
+import { createFishSchoolSystem } from "./fishAI.js?v=0.15.1";
+import { TrawlermanCharacter } from "./trawlerman.js?v=0.15.1";
+import { createFish, FISH_SPECIES } from "./fishModels.js?v=0.15.1";
 
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
