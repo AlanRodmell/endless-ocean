@@ -173,7 +173,7 @@ export function buildCascade({ band, n, maxIndex = n / 2 - 1, spec, seed = 1, am
   const lim = Math.min(maxIndex, n / 2 - 1);
   const ssLimit = BAND_INDEX + 1;
   const idx = [], kxs = [], kzs = [], h0r = [], h0i = [], om = [];
-  let variance = 0;
+  let variance = 0, slopeVariance = 0, firstMoment = 0;
   for (let mz = -lim; mz <= lim; mz++) {
     for (let mx = -lim; mx <= lim; mx++) {
       if (mx === 0 && mz === 0) continue;
@@ -208,6 +208,8 @@ export function buildCascade({ band, n, maxIndex = n / 2 - 1, spec, seed = 1, am
       h0r.push(re); h0i.push(im);
       om.push(quantizeOmega(Math.sqrt(G * kc), repeatPeriod));
       variance += v;
+      slopeVariance += v * kc * kc;
+      firstMoment += v * kc;
     }
   }
   return {
@@ -216,7 +218,7 @@ export function buildCascade({ band, n, maxIndex = n / 2 - 1, spec, seed = 1, am
     kx: Float64Array.from(kxs), kz: Float64Array.from(kzs),
     h0r: Float64Array.from(h0r), h0i: Float64Array.from(h0i),
     omega: Float64Array.from(om),
-    variance,
+    variance, slopeVariance, firstMoment,
   };
 }
 
@@ -254,7 +256,7 @@ export function buildSeaSet({ sea, lengths = CASCADE_LENGTHS, bandIndex = BAND_I
       const mx = gx < n / 2 ? gx : gx - n, mz = gz < n / 2 ? gz : gz - n;
       omega[g] = g === 0 ? 0 : quantizeOmega(Math.sqrt(G * Math.hypot(mx * dk, mz * dk)), repeatPeriod);
     }
-    return { n, h0, omega, variance: m.variance };
+    return { n, h0, omega, variance: m.variance, slopeVariance: m.slopeVariance, firstMoment: m.firstMoment };
   });
   return { spec, cpu, gpu: gpuData, lengths: [...lengths], bandIndex, seed, repeatPeriod };
 }

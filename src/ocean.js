@@ -5,6 +5,9 @@ import {makeLabWaves} from "./waveLab.js";
 import {createOceanField} from "./oceanField.js";
 import {createOceanGpu} from "./oceanGpu.js";
 import {buildSeaSet,CASCADE_LENGTHS,REPEAT_PERIOD,slopeVarianceTable} from "./oceanSpectrum.js";
+import {createInteractionFoam} from "./interactionFoam.js";
+import {foamCascadeParams,positiveMod,FOAM_DECAY_ACTIVE,FOAM_DECAY_RESIDUAL,FOAM_RESIDUAL_RATE,FOAM_WIND_DRIFT} from "./foamMath.js";
+const INTERACT_SIZE = 256, INTERACT_EXTENT = 128;
 
 const FFT_SEED = 7;
 const FFT_SIZE = 256;
@@ -170,6 +173,7 @@ export function createOceanSystem() {
 
   // ---- FFT ocean: GPU cascades for rendering + matching CPU field for physics ----
   let requestedMode="legacy",effectiveMode="legacy",field=null,gpu=null,fftTime=0,glRenderer=null;
+  let interact=null,foamStats=null;const foamQueue=[],splats=[];
   const seaSync={worker:null,pending:null,target:null,building:false,sinceBuild:1,blend:1,nextId:1,error:null};
   function applyMode(){
     const next=requestedMode==="fft"&&gpu&&!labModes?"fft":"legacy";
@@ -197,7 +201,7 @@ export function createOceanSystem() {
   function onSeaBuilt(data){
     seaSync.building=false;
     if(data.error){seaSync.error=data.error;return;}
-    field.blendTo(data.set.cpu,data.set.spec);gpu.blendTo(data.set.gpu);seaSync.blend=0;applySlopeTable(data.set.spec);
+    field.blendTo(data.set.cpu,data.set.spec);gpu.blendTo(data.set.gpu);seaSync.blend=0;applySlopeTable(data.set.spec);foamStats=data.set.gpu.map(g=>({slopeVariance:g.slopeVariance,firstMoment:g.firstMoment}));
   }
   function requestSeaBuild(sea){
     seaSync.building=true;seaSync.sinceBuild=0;seaSync.target={...sea};
@@ -213,6 +217,8 @@ export function createOceanSystem() {
       gpu=createOceanGpu(renderer,{lengths:CASCADE_LENGTHS,size:FFT_SIZE,floatLinear:caps.floatLinear,anisotropy});
       const set=buildSeaSet({sea,seed:FFT_SEED,gpuSize:FFT_SIZE});
       field.setModes(set.cpu,set.spec);gpu.setSet(set.gpu);seaSync.target={...sea};applySlopeTable(set.spec);
+      foamStats=set.gpu.map(g=>({slopeVariance:g.slopeVariance,firstMoment:g.firstMoment}));
+      interact=createInteractionFoam(renderer,{size:INTERACT_SIZE,extent:INTERACT_EXTENT,anisotropy});
       const disp=gpu.displacementTextures(),deriv=gpu.derivativeTextures();
       for(let i=0;i<4;i++){uniforms["uDisp"+i].value=disp[i];uniforms["uDeriv"+i].value=deriv[i];}
       try{
@@ -228,7 +234,7 @@ export function createOceanSystem() {
   }
   function setSea(sea,immediate=false){
     seaSync.pending=sea;
-    if(immediate&&gpu){const set=buildSeaSet({sea,seed:FFT_SEED,gpuSize:FFT_SIZE});field.setModes(set.cpu,set.spec);gpu.setSet(set.gpu);seaSync.target={...sea};seaSync.blend=1;applySlopeTable(set.spec);}
+    if(immediate&&gpu){const set=buildSeaSet({sea,seed:FFT_SEED,gpuSize:FFT_SIZE});field.setModes(set.cpu,set.spec);gpu.setSet(set.gpu);seaSync.target={...sea};seaSync.blend=1;applySlopeTable(set.spec);foamStats=set.gpu.map(g=>({slopeVariance:g.slopeVariance,firstMoment:g.firstMoment}));}
   }
   function updateFft(dtWave){
     if(!gpu)return;
@@ -241,8 +247,32 @@ export function createOceanSystem() {
     field.update(fftTime);
     uniforms.uSeaHs.value=Math.max(0.05,field.hs);
     gpu.update(fftTime);
+    updateFoamMaps(dtWave);
     field.cascades.forEach((c,i)=>uniforms.uCascade.value[i].set(1/c.L,c.offX/c.L+0.5/FFT_SIZE,c.offZ/c.L+0.5/FFT_SIZE,FFT_SIZE/c.L));
   }
+  // Whitecap foam per cascade plus boat interaction foam.
+  function updateFoamMaps(dt){
+    const u10=field.spectrum?.wind?.u10||0,chop=uniforms.uChop.value;
+    const wx=uniforms.uWind.value.x,wz=uniforms.uWind.value.y,drift=FOAM_WIND_DRIFT*u10;
+    if(foamStats){
+      gpu.updateFoam(dt,{cascadeParams:foamCascadeParams({cascades:foamStats,chop,u10}),chop,decayActive:FOAM_DECAY_ACTIVE,decayResidual:FOAM_DECAY_RESIDUAL,residualRate:FOAM_RESIDUAL_RATE,driftX:wx*drift,driftZ:wz*drift});
+      const ft=gpu.foamTextures();for(let i=0;i<4;i++)uniforms["uFoam"+i].value=ft[i];
+    }
+    if(!interact)return;
+    const ox=uniforms.uOrigin.value.x,oz=uniforms.uOrigin.value.y;
+    splats.length=0;
+    for(const f of uniforms.uHullFroth.value)if(f.w>0.02)splats.push({x:f.x+ox,z:f.y+oz,r:f.z*0.8,s:f.w});
+    while(foamQueue.length){const q=foamQueue.shift();splats.push({x:q.x+ox,z:q.z+oz,r:q.r,s:q.s});}
+    const b=uniforms.uBoat.value,motion=uniforms.uBoatMotion.value,halfLen=uniforms.uBoatHull.value.y;
+    const sn=Math.sin(-b.z),cs=Math.cos(-b.z);
+    // Stern turbulence trail and bow impact froth.
+    if(motion.y>0.02)splats.push({x:b.x+sn*halfLen*0.96+ox,z:b.y+cs*halfLen*0.96+oz,r:1.5+motion.y*0.8,s:Math.min(1,0.35+motion.y*0.75)});
+    if(b.w>0.2)splats.push({x:b.x-sn*halfLen*0.86+ox,z:b.y-cs*halfLen*0.86+oz,r:2.2+b.w*1.6,s:Math.min(1,b.w*1.2)});
+    interact.update(dt,b.x+ox,b.y+oz,splats,{decaySeconds:7,driftX:wx*drift,driftZ:wz*drift});
+    uniforms.uInteract.value=interact.texture;
+    uniforms.uInteractOrigin.value.set(positiveMod(ox,INTERACT_EXTENT),positiveMod(oz,INTERACT_EXTENT));
+  }
+
   // Compares GPU cascade heights with the CPU field at shared grid nodes.
   function debugAgreement(){
     if(!gpu||effectiveMode!=="fft")return null;
@@ -313,6 +343,8 @@ export function createOceanSystem() {
     uCascadeFade:{value:CASCADE_FADE.map(([a,b])=>new THREE.Vector2(a,b))},
     uFftChop:{value:1},
     uSlopeVar:{value:new Float32Array(16)},uSlopeK:{value:new THREE.Vector3(1,1,1)},uCapVar:{value:0.002},uSeaHs:{value:1},uEnvMap:{value:null},
+    uFoam0:{value:null},uFoam1:{value:null},uFoam2:{value:null},uFoam3:{value:null},
+    uInteract:{value:null},uInteractOrigin:{value:new THREE.Vector2()},uInteractExtent:{value:INTERACT_EXTENT},
     uGrid:{value:new THREE.Vector3(700,0.16,280)},
   };
 
@@ -470,6 +502,14 @@ uniform float uFftChop;
 uniform float uSlopeVar[16];
 uniform vec3 uSlopeK; // (k0, steps per ln-unit, kMax)
 uniform float uCapVar;
+uniform sampler2D uFoam0, uFoam1, uFoam2, uFoam3, uInteract;
+uniform vec2 uInteractOrigin;
+uniform float uInteractExtent;
+#define FFOAM(I, TEX) { \
+  vec2 cuv = vUv0 * uCascade[I].x + uCascade[I].yz; \
+  float cf = 1.0 - smoothstep(uCascadeFade[I].x, uCascadeFade[I].y, dist); \
+  foamRG += texture2D(TEX, cuv).rg * cf; \
+  foamBlur += texture2D(TEX, cuv, 2.5).rg * cf; }
 float unresolvedSlopeVar(float footprint) {
   float kf = 3.14159265 / max(footprint, 1e-4);
   if (kf >= uSlopeK.z) return 0.0;
@@ -759,6 +799,42 @@ void main() {
   float fineWeb = mix(lace, clamp(fineNoise * 0.58 + fineRidge * fineRidge * 0.55, 0.0, 1.0), fineFade);
   float web = mix(fineWeb, clamp(fineWeb * 0.52 + cellEdge * 0.68, 0.0, 1.0), cellFade);
 
+#ifdef OCEAN_FFT
+  // Whitecaps accumulated on the GPU from surface compression (foamMath.js):
+  // r = active breaking foam, g = residual foam that decays and drifts.
+  float distFade = 1.0 - smoothstep(260.0, 650.0, dist) * 0.5;
+  vec2 foamRG = vec2(0.0), foamBlur = vec2(0.0);
+  FFOAM(0, uFoam0)
+  FFOAM(1, uFoam1)
+  FFOAM(2, uFoam2)
+  FFOAM(3, uFoam3)
+  float foamActive = clamp(foamRG.x, 0.0, 1.0), residual = clamp(foamRG.y, 0.0, 1.0);
+  float crestFoam = foamActive * mix(0.78, 1.0, smoothstep(0.3, 0.7, fn));
+  // Residual foam opens into lace as it thins (cellular bubble rafts).
+  float lacy = smoothstep(mix(0.80, 0.16, residual), mix(0.96, 0.50, residual), web);
+  float windRowStrength = smoothstep(0.95, 2.2, uWindStrength + uStormMix * 0.85) * (1.0 - smoothstep(140.0, 420.0, dist));
+  float windRowBand = smoothstep(0.55, 0.85, fbm2((foamP + foamWarp * 2.6) * vec2(0.085, 0.72) - vec2(uTime * 0.08, 0.0)));
+  float residualFoam = residual * lacy * mix(1.0, 0.45 + 0.9 * windRowBand, windRowStrength);
+  float surfFoam = max(crestFoam, residualFoam) * distFade;
+  float subFoam = clamp((foamBlur.x + foamBlur.y) * 0.85 + foamActive * 0.35, 0.0, 1.0) * distFade;
+
+  // Hull froth, stern wake and impacts accumulated in the boat-centred map.
+  vec2 iuv = (vWorld.xz + uInteractOrigin) / uInteractExtent;
+  float iWin = 1.0 - smoothstep(0.36, 0.47, max(abs(bp.x), abs(bp.y)) / uInteractExtent);
+  float iF = clamp(texture2D(uInteract, iuv).r * iWin, 0.0, 1.0);
+  float iB = clamp(texture2D(uInteract, iuv, 2.5).r * iWin, 0.0, 1.0);
+  float hullSub = clamp(iB * 1.15, 0.0, 1.0);
+  float hullSurf = iF * smoothstep(mix(0.72, 0.04, iF), mix(0.93, 0.42, iF), web);
+  // Instantaneous contact froth glued to the waterline.
+  if (dot(bp, bp) < 4200.0) {
+    float m = length(vec2(bl.x / max(halfBeam + 0.25, 0.6), bl.y / (uBoatHull.y + 0.45)));
+    float ringW = 1.32 + uBoat.w * 0.52;
+    float contact = 1.0 - smoothstep(0.15, 1.55, abs(vWorld.y - uBoatHull.z));
+    float ringEnv = smoothstep(0.76, 0.94, m) * (1.0 - smoothstep(1.02, ringW, m)) * contact * (0.20 + 0.52 * uBoatMotion.x + uBoat.w * 0.55);
+    hullSub = max(hullSub, ringEnv * 0.85);
+    hullSurf = max(hullSurf, ringEnv * (0.30 + 0.70 * web));
+  }
+#else
   // Breaking wave crests, lingering trails & wind-aligned Langmuir streaks
   float distFade = 1.0 - smoothstep(220.0, 580.0, dist) * 0.55;
   float crestFoam = smoothstep(0.21, 0.50, z + (fn - 0.5) * 0.09);
@@ -853,6 +929,7 @@ void main() {
     }
   }
 
+#endif
   // Tier 1: Submerged turquoise bubble veil (sits beneath water Fresnel specular)
   float totalSub = clamp(max(subFoam, hullSub), 0.0, 1.0);
   vec3 subTint = vec3(0.055, 0.31, 0.35) * (0.14 + 0.86 * dy) * mix(0.65, 1.0, maskShadow);
@@ -1002,7 +1079,7 @@ void main() {
 
   // ---- Per-frame wave state update (phase wrapping + precomputed directions/amps) ----
   let hullFoamCursor=0;
-  function spawnHullFoam(x,z,strength){const slots=uniforms.uHullFoam.value;const slot=slots[hullFoamCursor];slot.set(x,z,.75+strength*1.15,strength*.94);hullFoamCursor=(hullFoamCursor+1)%slots.length;}
+  function spawnHullFoam(x,z,strength){const slots=uniforms.uHullFoam.value;const slot=slots[hullFoamCursor];slot.set(x,z,.75+strength*1.15,strength*.94);hullFoamCursor=(hullFoamCursor+1)%slots.length;if(interact&&foamQueue.length<64)foamQueue.push({x,z,r:.75+strength*1.15,s:strength*.94});}
   function updateWaves(dtWave, focusX, focusZ) {
     const rx = uniforms.uRot.value.x;
     const ry = uniforms.uRot.value.y;
@@ -1038,7 +1115,7 @@ void main() {
     if(hybridEnabled){detailBand.update(spectralTime,labModes?Math.min(.25,labModes[0].amp*.08):Math.min(0.65,amp*0.16));detailTexture.needsUpdate=true;}
     for(const f of uniforms.uHullFoam.value){if(f.w<=0)continue;const water=sampleWaveField(f.x,f.y,foamSample,2);f.x+=(water.vx+uniforms.uWind.value.x*.08)*dtWave;f.y+=(water.vz+uniforms.uWind.value.y*.08)*dtWave;f.z+=dtWave*.32;f.w=Math.max(0,f.w-dtWave*.14);}
     // Near-field foam parcels persist after formation and follow local flow.
-    if(quality!=="low"){
+    if(quality!=="low"&&effectiveMode!=="fft"){
       for(const fp of uniforms.uFoamPatches.value){if(fp.w<=0)continue;const f=sampleWaveField(fp.x,fp.y,foamSample,1);fp.x+=(f.vx*0.45+uniforms.uWind.value.x*0.15)*dtWave;fp.y+=(f.vz*0.45+uniforms.uWind.value.y*0.15)*dtWave;fp.z+=dtWave*0.28;fp.w=Math.max(0,fp.w-dtWave*0.14);}
       foamClock+=dtWave;
       if(foamClock>=0.12){foamClock=0;for(let i=0;i<8;i++){const angle=foamRandom()*TWO_PI,r=8+foamRandom()*65,x=focusX+Math.cos(angle)*r,z=focusZ+Math.sin(angle)*r;const f=sampleWaveField(x,z,foamSample,2);if(f.compression>0.24){uniforms.uFoamPatches.value[foamCursor].set(x,z,1+foamRandom()*2,Math.min(1,f.compression*1.8));foamCursor=(foamCursor+1)%32;}}}

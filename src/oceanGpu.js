@@ -71,6 +71,26 @@ void main() {
   o1 = vec4(a1.xy + cmul(tw, b1.xy), a1.zw + cmul(tw, b1.zw));
 }`;
 
+const FOAM_FRAG = /* glsl */ `
+precision highp float;
+precision highp int;
+uniform sampler2D uPrev, uDisp, uDeriv;
+uniform float uDt, uChop, uThreshold, uSigma, uDecayActive, uDecayResidual, uResidualRate, uN;
+uniform vec2 uDriftUv;
+out vec4 o;
+// Whitecap accumulation: r = active breaking foam, g = residual foam.
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec2 uv = gl_FragCoord.xy / uN;
+  vec4 prev = texture(uPrev, uv - uDriftUv);
+  vec4 d = texelFetch(uDisp, p, 0), g = texelFetch(uDeriv, p, 0);
+  float J = (1.0 + uChop * g.z) * (1.0 + uChop * g.w) - uChop * uChop * d.w * d.w;
+  float inject = smoothstep(uThreshold - 0.35 * uSigma, uThreshold + 0.35 * uSigma, 1.0 - J);
+  float whitecap = max(prev.r * exp(-uDt / uDecayActive), inject);
+  float residual = min(1.0, prev.g * exp(-uDt / uDecayResidual) + whitecap * uDt * uResidualRate);
+  o = vec4(whitecap, residual, 0.0, 1.0);
+}`;
+
 export function createOceanGpu(renderer, { lengths, size = 256, floatLinear = true, anisotropy = 4 }) {
   const n = size;
   const passes = Math.log2(n);
@@ -97,6 +117,25 @@ export function createOceanGpu(renderer, { lengths, size = 256, floatLinear = tr
     uniforms: { uIn0: { value: null }, uIn1: { value: null }, uSub: { value: 2 }, uN: { value: n }, uHorizontal: { value: 1 } },
     depthTest: false, depthWrite: false,
   });
+  const foamMat = new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: FOAM_FRAG,
+    uniforms: {
+      uPrev: { value: null }, uDisp: { value: null }, uDeriv: { value: null }, uDt: { value: 0 }, uChop: { value: 1 },
+      uThreshold: { value: 1e6 }, uSigma: { value: 1 }, uDecayActive: { value: 1.4 }, uDecayResidual: { value: 8 },
+      uResidualRate: { value: 0.45 }, uN: { value: n }, uDriftUv: { value: new THREE.Vector2() },
+    },
+    depthTest: false, depthWrite: false,
+  });
+  const foamTarget = () => {
+    const rt = new THREE.WebGLRenderTarget(n, n, {
+      type: THREE.HalfFloatType, format: THREE.RGBAFormat,
+      minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter,
+      wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping,
+      depthBuffer: false, stencilBuffer: false, generateMipmaps: true,
+    });
+    rt.texture.anisotropy = anisotropy;
+    return rt;
+  };
 
   const dataTex = (data, format) => {
     const t = new THREE.DataTexture(data, n, n, format, THREE.FloatType);
@@ -121,7 +160,7 @@ export function createOceanGpu(renderer, { lengths, size = 256, floatLinear = tr
       t.generateMipmaps = true;
       t.anisotropy = anisotropy;
     }
-    return { L, out, h0Cur: null, h0Next: null, omega: null };
+    return { L, out, h0Cur: null, h0Next: null, omega: null, foam: [foamTarget(), foamTarget()], foamIndex: 0 };
   });
 
   let blend = 0;
@@ -185,6 +224,28 @@ export function createOceanGpu(renderer, { lengths, size = 256, floatLinear = tr
     renderer.xr.enabled = prevXr;
   }
 
+  // Advance whitecap foam on every cascade.
+  //   cascadeParams: [{ threshold, sigma }] per cascade; drift in m/s.
+  function updateFoam(dt, { cascadeParams, chop, decayActive, decayResidual, residualRate, driftX, driftZ }) {
+    if (!(dt > 0)) return;
+    const prevTarget = renderer.getRenderTarget();
+    const prevAutoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    const u = foamMat.uniforms;
+    u.uDt.value = dt; u.uChop.value = chop;
+    u.uDecayActive.value = decayActive; u.uDecayResidual.value = decayResidual; u.uResidualRate.value = residualRate;
+    cascades.forEach((c, i) => {
+      const src = c.foam[c.foamIndex], dst = c.foam[1 - c.foamIndex];
+      u.uPrev.value = src.texture; u.uDisp.value = c.out.textures[0]; u.uDeriv.value = c.out.textures[1];
+      u.uThreshold.value = cascadeParams[i].threshold; u.uSigma.value = cascadeParams[i].sigma;
+      u.uDriftUv.value.set((driftX * dt) / c.L, (driftZ * dt) / c.L);
+      render(foamMat, dst);
+      c.foamIndex = 1 - c.foamIndex;
+    });
+    renderer.setRenderTarget(prevTarget);
+    renderer.autoClear = prevAutoClear;
+  }
+
   // Debug readback of one cascade output texel row block (Float32 outputs only).
   function readHeights(cascade, x, y, w, h) {
     if (outType !== THREE.FloatType) return null;
@@ -194,12 +255,13 @@ export function createOceanGpu(renderer, { lengths, size = 256, floatLinear = tr
   }
 
   function dispose() {
-    ping.dispose(); pong.dispose(); specMat.dispose(); flyMat.dispose(); quad.geometry.dispose();
-    for (const c of cascades) { c.out.dispose(); c.h0Cur?.dispose(); c.h0Next?.dispose(); c.omega?.dispose(); }
+    ping.dispose(); pong.dispose(); specMat.dispose(); flyMat.dispose(); foamMat.dispose(); quad.geometry.dispose();
+    for (const c of cascades) { c.out.dispose(); c.h0Cur?.dispose(); c.h0Next?.dispose(); c.omega?.dispose(); c.foam.forEach((f) => f.dispose()); }
   }
 
   return {
-    n, cascades, setSet, blendTo, setBlend, update, readHeights, dispose,
+    n, cascades, setSet, blendTo, setBlend, update, updateFoam, readHeights, dispose,
+    foamTextures: () => cascades.map((c) => c.foam[c.foamIndex].texture),
     get blend() { return blend; },
     displacementTextures: () => cascades.map((c) => c.out.textures[0]),
     derivativeTextures: () => cascades.map((c) => c.out.textures[1]),
