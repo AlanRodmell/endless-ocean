@@ -150,9 +150,13 @@ export function createOceanSystem() {
   const uPhase = new Float32Array(WAVE_COUNT),uLabQ=new Float32Array(WAVE_COUNT),uStormQ=new Float32Array(WAVE_COUNT);
   let stormMix=0,lastStormMix=-1,stormChop=1;
   function setStormMix(value,chop){stormMix=Math.max(0,Math.min(1,value));stormChop=chop;}
+  // Physical sea state: peak wavelengths (m) of wind sea and swell drive the
+  // legacy spectrum shape instead of the storm blend.
+  let legacyPeaks=null;const appliedPeaks=[1,1];
+  function setLegacyPeaks(windL,swellL){legacyPeaks=windL>0&&swellL>0?[windL,swellL]:null;if(!legacyPeaks){appliedPeaks[0]=appliedPeaks[1]=1;lastStormMix=-1;}}
   let labModes=null,labOriginX=0,labOriginZ=0;
   const savedWaves=waves.map(w=>({...w}));
-  function setLab(config,x=0,z=0){labModes=config?makeLabWaves(config):null;lastStormMix=-1;labOriginX=x;labOriginZ=z;uniforms.uLab.value=labModes?1:0;for(let i=0;i<WAVE_COUNT;i++){const w=waves[i],l=labModes?.[i];if(labModes){const v=l||{L:60,k:Math.PI/30,omega:0,amp:0,dx:1,dz:0,phase:0,Q:0};Object.assign(w,{L:v.L,k:v.k,omega:v.omega,baseAmp:v.amp,baseDx:v.dx,baseDz:v.dz,dx:v.dx,dz:v.dz,amp:v.amp,phase:v.phase+v.k*(v.dx*x+v.dz*z)});uLabQ[i]=v.Q;}else{Object.assign(w,savedWaves[i]);w.phase+=w.k*(w.dx*x+w.dz*z);uLabQ[i]=0;}uW[i].set(w.baseDx,w.baseDz,w.k,w.baseAmp);uPhase[i]=w.phase;}for(const fp of uniforms.uFoamPatches.value)fp.w=0;return labModes;}
+  function setLab(config,x=0,z=0){labModes=config?makeLabWaves(config):null;lastStormMix=-1;appliedPeaks[0]=appliedPeaks[1]=1;labOriginX=x;labOriginZ=z;uniforms.uLab.value=labModes?1:0;for(let i=0;i<WAVE_COUNT;i++){const w=waves[i],l=labModes?.[i];if(labModes){const v=l||{L:60,k:Math.PI/30,omega:0,amp:0,dx:1,dz:0,phase:0,Q:0};Object.assign(w,{L:v.L,k:v.k,omega:v.omega,baseAmp:v.amp,baseDx:v.dx,baseDz:v.dz,dx:v.dx,dz:v.dz,amp:v.amp,phase:v.phase+v.k*(v.dx*x+v.dz*z)});uLabQ[i]=v.Q;}else{Object.assign(w,savedWaves[i]);w.phase+=w.k*(w.dx*x+w.dz*z);uLabQ[i]=0;}uW[i].set(w.baseDx,w.baseDz,w.k,w.baseAmp);uPhase[i]=w.phase;}for(const fp of uniforms.uFoamPatches.value)fp.w=0;return labModes;}
   const detailBand=createSpectralBand({n:64,length:64,peak:16,minL:5,maxL:28,heading:0.5,seed:121,gamma:2});
   const makeTexture=(b,field)=>{const t=new THREE.DataTexture(b[field],b.n,b.n,THREE.RGBAFormat,THREE.FloatType);t.minFilter=t.magFilter=THREE.NearestFilter;t.generateMipmaps=false;t.needsUpdate=true;return t;};
   const detailTexture=makeTexture(detailBand,'data');
@@ -783,7 +787,8 @@ void main() {
     const amp = uniforms.uAmp.value;
     const big = uniforms.uBig.value;
 
-    if(!labModes&&Math.abs(stormMix-lastStormMix)>.002){const weights=[...blendStormSpectrum(WIND_LENGTHS,BASE_AMPLITUDES.slice(0,WIND_WAVES),95,.29,stormMix),...blendStormSpectrum(SWELL_LENGTHS,BASE_AMPLITUDES.slice(WIND_WAVES),190,.27,stormMix)];for(let i=0;i<WAVE_COUNT;i++){waves[i].baseAmp=weights[i];uW[i].w=weights[i];}lastStormMix=stormMix;}
+    if(!labModes&&legacyPeaks&&(Math.abs(legacyPeaks[0]/appliedPeaks[0]-1)>.01||Math.abs(legacyPeaks[1]/appliedPeaks[1]-1)>.01)){const weights=[...groupAmplitudes(WIND_LENGTHS,legacyPeaks[0],0.75),...groupAmplitudes(SWELL_LENGTHS,legacyPeaks[1],0.42)];for(let i=0;i<WAVE_COUNT;i++){waves[i].baseAmp=weights[i];uW[i].w=weights[i];}appliedPeaks[0]=legacyPeaks[0];appliedPeaks[1]=legacyPeaks[1];}
+    else if(!labModes&&!legacyPeaks&&Math.abs(stormMix-lastStormMix)>.002){const weights=[...blendStormSpectrum(WIND_LENGTHS,BASE_AMPLITUDES.slice(0,WIND_WAVES),95,.29,stormMix),...blendStormSpectrum(SWELL_LENGTHS,BASE_AMPLITUDES.slice(WIND_WAVES),190,.27,stormMix)];for(let i=0;i<WAVE_COUNT;i++){waves[i].baseAmp=weights[i];uW[i].w=weights[i];}lastStormMix=stormMix;}
     uniforms.uStormMix.value=labModes?0:stormMix;
     // Keep uTime bounded for noise shaders while wrapping wave phases cleanly
     uniforms.uTime.value = (uniforms.uTime.value + dtWave) % 36000;
@@ -944,6 +949,7 @@ void main() {
     resetWavePhases,
     setLab,
     setStormMix,
+    setLegacyPeaks,
     limitChop,
     setQuality,
     setWaveModel,

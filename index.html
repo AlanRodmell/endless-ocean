@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <title>Endless Ocean — Hybrid Seas v0.12.0</title>
+    <title>Endless Ocean — Hybrid Seas v0.12.1</title>
     <style>
       :root {
         box-sizing: border-box;
@@ -133,6 +133,9 @@
         width: 115px;
         accent-color: var(--accent);
       }
+      #ui output { color: var(--muted); font-variant-numeric: tabular-nums; margin-left: 4px; }
+      #ui .subhead { margin: 8px 0 2px; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+      #seaReadout { font-size: 11px; color: var(--muted); line-height: 1.4; margin: 4px 0 2px; }
       #ui select {
         width: 115px;
       }
@@ -212,7 +215,7 @@
 
     <div id="ui">
       <div class="panel-header">
-        <span class="title">Endless Ocean <small>v0.12.0</small></span>
+        <span class="title">Endless Ocean <small>v0.12.1</small></span>
         <div class="header-actions">
           <button id="audioBtn" title="Toggle ocean audio">
             Audio: Off
@@ -284,56 +287,15 @@
               <option value="fog">Thick Fog</option>
             </select>
           </label>
-          <label
-            >Wind sea Hs (m)
-            <input
-              id="amp"
-              type="range"
-              min="0.05"
-              max="10"
-              step="0.05"
-              value="1.6"
-          /></label>
-          <label
-            >Choppiness
-            <input
-              id="chop"
-              type="range"
-              min="0"
-              max="1"
-              step="0.05"
-              value="0.8"
-          /></label>
-          <label
-            >Swell Hs (m)
-            <input
-              id="big"
-              type="range"
-              min="0"
-              max="11"
-              step="0.1"
-              value="1.8"
-          /></label>
-          <label
-            >Wind strength
-            <input
-              id="spd"
-              type="range"
-              min="0.3"
-              max="2"
-              step="0.05"
-              value="1"
-          /></label>
-          <label
-            >Variation
-            <input
-              id="var"
-              type="range"
-              min="0"
-              max="1"
-              step="0.05"
-              value="0.5"
-          /></label>
+          <div class="subhead">Sea state</div>
+          <label><span>Wind speed <output id="u10Out"></output></span><input id="u10" type="range" min="0" max="30" step="0.5" value="9" title="Wind speed 10 m above the sea; drives wind-sea height and period"/></label>
+          <label><span>Fetch <output id="fetchOut"></output></span><input id="fetch" type="range" min="5" max="1000" step="5" value="150" title="Open-water distance the wind has blown over"/></label>
+          <label><span>Swell height <output id="bigOut"></output></span><input id="big" type="range" min="0" max="8" step="0.1" value="1.5" title="Significant height of swell from distant weather"/></label>
+          <label><span>Swell period <output id="swellPeriodOut"></output></span><input id="swellPeriod" type="range" min="5" max="18" step="0.5" value="11" title="Peak period of the swell"/></label>
+          <label><span>Swell direction <output id="swellDirOut"></output></span><input id="swellDir" type="range" min="0" max="360" step="5" value="60" disabled title="Applies with the FFT ocean (next phase)"/></label>
+          <label>Crest sharpness <input id="chop" type="range" min="0" max="1" step="0.05" value="0.8" title="Horizontal choppiness of wave crests"/></label>
+          <label>Gustiness <input id="var" type="range" min="0" max="1" step="0.05" value="0.5" title="Slow natural variation of wind speed"/></label>
+          <div id="seaReadout" aria-live="off"></div>
         </div>
       </div>
     </div>

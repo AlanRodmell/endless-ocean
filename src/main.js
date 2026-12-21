@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { createOceanSystem, SKY_GLSL } from "./ocean.js";
 import { detectOceanCaps, resolveOceanMode } from "./gpuCaps.js";
 import { createGpuTimer } from "./gpuTimer.js";
+import { windSeaParams, beaufort, G as GRAVITY, TAU } from "./oceanSpectrum.js";
 import { createBoatSystem, DECK_BOUNDS } from "./boat.js";
 import { createAudioSystem } from "./audio.js";
 
@@ -194,11 +195,20 @@ const WEATHER = {
   fog: [0.55, 0.85, 0.0, 0.75, 0.6, 0.0],
 };
 
-let baseAmp = 1.6;
+// Physical sea state: wind (U10, fetch) drives the wind sea; swell is set directly.
+let u10Base = 9;
+let fetchKm = 150;
+let baseBig = 1.5; // swell Hs (m)
+let swellTp = 11;
+let swellDirDeg = 60;
 let baseChop = 0.8;
-let baseBig = 1.8;
 let vari = 0.5;
-let windSpeed = 1.0;
+let u10Eff = u10Base * 1.1;
+let windSea = windSeaParams(u10Eff, fetchKm * 1000);
+let baseAmp = windSea.hs; // derived wind-sea Hs (m)
+let windSpeed = u10Eff / 9;
+const swellWavelength = (tp) => (GRAVITY * tp * tp) / TAU;
+let windPeakL = windSea.peakWavelength, swellPeakL = swellWavelength(swellTp);
 let cycSpd = 0.05;
 let driftT = 0;
 let hour = 17.6;
@@ -240,11 +250,25 @@ $("fov").oninput = (e) => {
   camera.updateProjectionMatrix();
 };
 
-$("amp").oninput = (e) => (baseAmp = +e.target.value);
+function updateSeaOutputs() {
+  $("u10Out").textContent = `${u10Base.toFixed(1)} m/s`;
+  $("fetchOut").textContent = `${fetchKm} km`;
+  $("bigOut").textContent = `${baseBig.toFixed(1)} m`;
+  $("swellPeriodOut").textContent = `${swellTp.toFixed(1)} s`;
+  $("swellDirOut").textContent = `${swellDirDeg}°`;
+}
+function updateSeaReadout() {
+  const bf = beaufort(u10Eff);
+  $("seaReadout").textContent = `Wind ${u10Eff.toFixed(1)} m/s · Force ${bf.force} (${bf.name}) · wind sea Hs ${windSea.hs.toFixed(1)} m, Tp ${windSea.tp.toFixed(1)} s · combined Hs ${Math.hypot(windSea.hs, baseBig).toFixed(1)} m`;
+}
+$("u10").oninput = (e) => { u10Base = +e.target.value; updateSeaOutputs(); };
+$("fetch").oninput = (e) => { fetchKm = +e.target.value; updateSeaOutputs(); };
+$("swellPeriod").oninput = (e) => { swellTp = +e.target.value; updateSeaOutputs(); };
+$("swellDir").oninput = (e) => { swellDirDeg = +e.target.value; updateSeaOutputs(); };
 $("chop").oninput = (e) => (baseChop = +e.target.value);
-$("big").oninput = (e) => (baseBig = +e.target.value);
-$("spd").oninput = (e) => (windSpeed = +e.target.value);
+$("big").oninput = (e) => { baseBig = +e.target.value; updateSeaOutputs(); };
 $("var").oninput = (e) => (vari = +e.target.value);
+updateSeaOutputs();
 $("cyc").oninput = (e) => (cycSpd = +e.target.value);
 $("sun").oninput = (e) => {
   setHour(+e.target.value);
@@ -254,8 +278,9 @@ let naturalWeather=false,weatherClock=0;
 const weatherSequence=["sunny","cloudy","rain","storm","rain","cloudy","fog","sunny"];
 let weatherIndex=1;
 $("wx").onchange = (e) => {naturalWeather=e.target.value==="auto";weatherClock=0;wxTgt=naturalWeather?WEATHER[weatherSequence[weatherIndex]]:WEATHER[e.target.value];envDirtyTimer=0;};
-const seaPresets={calm:[0.3,0.65,0.6,"sunny",0.5],moderate:[1.6,0.8,1.8,"cloudy",1],rough:[3.5,0.9,3.6,"rain",1.4],storm:[10,1,11,"storm",2]};
-$("seaPreset").onchange=e=>{const p=seaPresets[e.target.value];if(!p)return;[baseAmp,baseChop,baseBig]=p;windSpeed=p[4];naturalWeather=false;wxTgt=WEATHER[p[3]];$("wx").value=p[3];$("amp").value=baseAmp;$("chop").value=baseChop;$("big").value=baseBig;$("spd").value=windSpeed;if(calibration){seaAmp=baseAmp;seaSwell=baseBig;seaChop=baseChop;resetCalibration();}};
+// [U10 m/s, fetch km, swell Hs m, swell Tp s, crest sharpness, weather]
+const seaPresets={calm:[3,20,0.4,9,0.65,"sunny"],moderate:[9,150,1.5,11,0.8,"cloudy"],rough:[15,300,2.5,12,0.9,"rain"],storm:[25,800,4,14,1,"storm"]};
+$("seaPreset").onchange=e=>{const p=seaPresets[e.target.value];if(!p)return;[u10Base,fetchKm,baseBig,swellTp,baseChop]=p;naturalWeather=false;wxTgt=WEATHER[p[5]];$("wx").value=p[5];$("u10").value=u10Base;$("fetch").value=fetchKm;$("big").value=baseBig;$("swellPeriod").value=swellTp;$("chop").value=baseChop;updateSeaOutputs();if(calibration){baseAmp=windSeaParams(u10Base,fetchKm*1000).hs;seaAmp=baseAmp;seaSwell=baseBig;seaChop=baseChop;resetCalibration();}};
 let calibration=false,calX=0,calZ=0;
 const gauge=new THREE.Group();
 const pole=new THREE.Mesh(new THREE.CylinderGeometry(.16,.16,40,12),new THREE.MeshBasicMaterial({color:0xf4f4f4,fog:false}));gauge.add(pole);
@@ -272,7 +297,7 @@ function moveWorkshopControls(ids,destination){for(const id of ids){const label=
 function setWorkshop(open){
  if(open===workshopOpen)return;
  workshopOpen=open;document.body.classList.toggle("workshop-active",open);$("workshop").hidden=!open;
- if(open){document.body.classList.remove("immersive");$("restoreUi").hidden=true;moveWorkshopControls(["waveModel","seaPreset","amp","big","chop","quality"],"workshopWaveControls");moveWorkshopControls(["wx","sun","windHeading","spd","lightning","wetness","sceneReflections","microDetail","foamDetail"],"workshopAtmosphere");$("calibration").checked=true;$("calibration").dispatchEvent(new Event("change"));workshopTime=0;$("workshopPause").checked=false;applyLab();gauge.visible=$("workshopGauge").checked; $("closeWorkshop").focus();}
+ if(open){document.body.classList.remove("immersive");$("restoreUi").hidden=true;moveWorkshopControls(["waveModel","seaPreset","u10","fetch","big","swellPeriod","chop","quality"],"workshopWaveControls");moveWorkshopControls(["wx","sun","windHeading","lightning","wetness","sceneReflections","microDetail","foamDetail"],"workshopAtmosphere");$("calibration").checked=true;$("calibration").dispatchEvent(new Event("change"));workshopTime=0;$("workshopPause").checked=false;applyLab();gauge.visible=$("workshopGauge").checked; $("closeWorkshop").focus();}
  else{if(labModes){ocean.setLab(null,boat.state.x,boat.state.z);labModes=null;}for(const [label,marker] of movedControls)marker.replaceWith(label);movedControls.length=0;$("calibration").checked=false;$("calibration").dispatchEvent(new Event("change"));$("workshopPause").checked=false;$("openWorkshop").focus();}
 }
 $("openWorkshop").onclick=()=>setWorkshop(true);
@@ -282,7 +307,7 @@ document.querySelectorAll("[data-workshop-view]").forEach(b=>b.onclick=()=>{work
 window.addEventListener("keydown",e=>{if(e.key==="Escape"&&workshopOpen)setWorkshop(false);});
 
 let diagnosticClock=0,measuredSea={hs:0,range:0},largestRange=0;
-let seaAmp=baseAmp*WEATHER.cloudy[3],seaSwell=baseBig+WEATHER.cloudy[5],seaChop=baseChop,stormSpectrumMix=0;
+let seaAmp=baseAmp,seaSwell=baseBig+WEATHER.cloudy[5],seaChop=baseChop,stormSpectrumMix=0;
 
 // ---- Resize ----
 function resize() {
@@ -353,12 +378,22 @@ function frame(now) {
 
   ocean.uniforms.uRot.value.set(1, 0); // fixed wave headings preserve phase continuity
   const explicitStorm=$("seaPreset").value==="storm";
-  stormSpectrumMix+=((explicitStorm?1:0)-stormSpectrumMix)*(1-Math.exp(-dt*.14));
+  // Wind drives the sea: weather and gusts modulate U10, the growth laws give Hs and Tp.
+  const steady=calibration||explicitStorm;
+  u10Eff=steady?u10Base:u10Base*wxNow[3]*(1+wob(0.09,0.047,0.131,1.3)*0.15*vari);
+  windSea=windSeaParams(u10Eff,fetchKm*1000);
+  baseAmp=windSea.hs;
+  windSpeed=Math.max(0.05,u10Eff/9);
+  const stormTarget=THREE.MathUtils.smoothstep(u10Eff,14,24);
+  stormSpectrumMix+=(stormTarget-stormSpectrumMix)*(1-Math.exp(-dt*.14));
   ocean.setStormMix(stormSpectrumMix,Math.min(1,Math.max(0,seaChop)));
-  const targetAmp=calibration||explicitStorm?baseAmp:Math.max(0.05,baseAmp*wxNow[3]*(1+wob(0.09,0.047,0.131,1.3)*0.15*vari));
-  const targetSwell=calibration||explicitStorm?baseBig:Math.max(0,baseBig+wxNow[5]);
+  const targetAmp=Math.max(0.05,windSea.hs);
+  const targetSwell=steady?baseBig:Math.max(0,baseBig+wxNow[5]);
   seaAmp+=(targetAmp-seaAmp)*(1-Math.exp(-dt*(explicitStorm?.24:.12)));
   seaSwell+=(targetSwell-seaSwell)*(1-Math.exp(-dt*(explicitStorm?.18:.06)));
+  windPeakL+=(windSea.peakWavelength-windPeakL)*(1-Math.exp(-dt*.12));
+  swellPeakL+=(swellWavelength(swellTp)-swellPeakL)*(1-Math.exp(-dt*.06));
+  ocean.setLegacyPeaks(windPeakL,swellPeakL);
   seaChop+=((calibration?baseChop:baseChop*wxNow[4])-seaChop)*(1-Math.exp(-dt*0.2));
   ocean.uniforms.uAmp.value=seaAmp;
   ocean.uniforms.uBig.value=seaSwell;
@@ -472,6 +507,7 @@ function frame(now) {
     if(workshopOpen){$("workshopTarget").textContent=(labModes?Math.sqrt(8*labModes.reduce((s,w)=>s+w.amp*w.amp,0)):Math.hypot(seaAmp,seaSwell)).toFixed(1)+" m";$("workshopHs").textContent=measuredSea.hs.toFixed(1)+" m";$("workshopRange").textContent=measuredSea.range.toFixed(1)+" m";$("workshopMax").textContent=largestRange.toFixed(1)+" m";$("workshopTime").textContent=Math.floor(workshopTime)+" s";}
     $("waveStats").textContent=`Sampled Hs ${measuredSea.hs.toFixed(1)} m · surface range ${measuredSea.range.toFixed(1)} m · session max ${largestRange.toFixed(1)} m`;
     $("pos").textContent = `Estimated Hs ${Math.hypot(seaAmp,seaSwell).toFixed(1)} m · drift ${wx} m, ${wz} m`;
+    updateSeaReadout();
   }
   if (cnt === 45) {
     const avg = acc / cnt;
@@ -505,10 +541,15 @@ function applyScenario(name) {
   setHour(sc.hour); $("sun").value = sc.hour;
   wxNow.splice(0, 6, ...wxTgt);
   const storm = sc.sea === "storm";
-  stormSpectrumMix = storm ? 1 : 0;
-  seaAmp = storm ? baseAmp : Math.max(0.05, baseAmp * wxNow[3]);
+  u10Eff = storm ? u10Base : u10Base * wxNow[3];
+  windSea = windSeaParams(u10Eff, fetchKm * 1000);
+  baseAmp = windSea.hs;
+  stormSpectrumMix = THREE.MathUtils.smoothstep(u10Eff, 14, 24);
+  seaAmp = Math.max(0.05, windSea.hs);
   seaSwell = storm ? baseBig : Math.max(0, baseBig + wxNow[5]);
   seaChop = baseChop * wxNow[4];
+  windPeakL = windSea.peakWavelength; swellPeakL = swellWavelength(swellTp);
+  ocean.setLegacyPeaks(windPeakL, swellPeakL);
   envDirtyTimer = 0;
 }
 if (runOptions.scenario) applyScenario(runOptions.scenario);
