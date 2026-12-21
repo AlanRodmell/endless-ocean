@@ -1,5 +1,8 @@
+import { runOptions, SCENARIOS } from "./runMode.js";
 import * as THREE from "three";
 import { createOceanSystem, SKY_GLSL } from "./ocean.js";
+import { detectOceanCaps, resolveOceanMode } from "./gpuCaps.js";
+import { createGpuTimer } from "./gpuTimer.js";
 import { createBoatSystem, DECK_BOUNDS } from "./boat.js";
 import { createAudioSystem } from "./audio.js";
 
@@ -34,6 +37,14 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.92;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+// ---- GPU capabilities, ocean mode & timing ----
+const gl = renderer.getContext();
+const oceanCaps = detectOceanCaps(gl);
+const oceanMode = resolveOceanMode(runOptions.ocean, oceanCaps);
+const gpuTimer = createGpuTimer(gl);
+const oceanStatus = { caps: oceanCaps, mode: oceanMode, frame: 0, captureDone: false, gpu: () => gpuTimer.stats() };
+window.__ocean = oceanStatus;
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(48, 1, 0.35, 2500);
@@ -293,7 +304,7 @@ let cnt = 0;
 
 function frame(now) {
   const wallDt=Math.max(0.0001,(now-last)/1000);
-  const dt = Math.min(wallDt, 0.1);
+  const dt = runOptions.deterministic ? 1 / 60 : Math.min(wallDt, 0.1);
   last = now;
 
   if (cycSpd > 0) {
@@ -328,7 +339,9 @@ function frame(now) {
   envDirtyTimer -= dt;
   if (envDirtyTimer <= 0) {
     envDirtyTimer = activeQuality==='low'?6:activeQuality==='high'?1.5:3;
+    gpuTimer.begin("environment");
     refreshEnvironment();
+    gpuTimer.end("environment");
   }
 
   driftT += dt * windSpeed * 0.2;
@@ -436,8 +449,14 @@ function frame(now) {
     engineMode: boat.systems.engine,
   });
 
+  gpuTimer.begin("reflection");
   renderWaterReflection();
+  gpuTimer.end("reflection");
+  gpuTimer.begin("scene");
   renderer.render(scene, camera);
+  gpuTimer.end("scene");
+  gpuTimer.poll();
+  oceanStatus.frame++;
 
   // HUD & Adaptive Resolution
   acc += wallDt;
@@ -462,11 +481,37 @@ function frame(now) {
       if(fastWindows>=8){fastWindows=0;if(pr<maxPR){pr=Math.min(maxPR,pr+0.1);renderer.setPixelRatio(pr);resize();}else if(activeQuality==="low")applyQuality("medium");}
     }
     $("fps").textContent = `${Math.round(1 / avg)} fps · ${activeQuality} · res ${pr.toFixed(2)}×`;
+    $("gpu").textContent = `Ocean ${oceanMode.mode} (${oceanMode.reason}) · ${gpuTimer.summary()}`;
     acc = 0;
     cnt = 0;
   }
 
+  // Deterministic capture: hold the final frame on screen for screenshots.
+  if (runOptions.frames && oceanStatus.frame >= runOptions.frames) {
+    $("gpu").textContent = `Ocean ${oceanMode.mode} (${oceanMode.reason}) · capture ${runOptions.scenario || "default"} frame ${oceanStatus.frame}`;
+    oceanStatus.captureDone = true;
+    return;
+  }
   requestAnimationFrame(frame);
 }
+
+// Fixed sea, weather and time of day with smoothed state snapped to target.
+function applyScenario(name) {
+  const sc = SCENARIOS[name];
+  if (!sc) return;
+  cycSpd = 0; $("cyc").value = 0;
+  $("seaPreset").value = sc.sea; $("seaPreset").dispatchEvent(new Event("change"));
+  $("wx").value = sc.wx; $("wx").dispatchEvent(new Event("change"));
+  setHour(sc.hour); $("sun").value = sc.hour;
+  wxNow.splice(0, 6, ...wxTgt);
+  const storm = sc.sea === "storm";
+  stormSpectrumMix = storm ? 1 : 0;
+  seaAmp = storm ? baseAmp : Math.max(0.05, baseAmp * wxNow[3]);
+  seaSwell = storm ? baseBig : Math.max(0, baseBig + wxNow[5]);
+  seaChop = baseChop * wxNow[4];
+  envDirtyTimer = 0;
+}
+if (runOptions.scenario) applyScenario(runOptions.scenario);
+$("gpu").textContent = `Ocean ${oceanMode.mode} (${oceanMode.reason})`;
 
 requestAnimationFrame(frame);

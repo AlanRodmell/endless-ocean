@@ -5,18 +5,45 @@ import { resolve, extname } from 'node:path';
 const root=process.cwd();
 const server=createServer(async(req,res)=>{try{const pathname=new URL(req.url,'http://localhost').pathname;const path=resolve(root,'.'+(pathname==='/'?'/index.html':pathname));if(!path.startsWith(root+'/')){res.writeHead(403);res.end();return;}const data=await readFile(path);res.setHeader('Content-Type',extname(path)==='.js'?'text/javascript':extname(path)==='.html'?'text/html':'application/octet-stream');res.end(data);}catch{res.writeHead(404);res.end();}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
+const base='http://127.0.0.1:'+server.address().port;
+// Fixed-seed, fixed-time baselines compared visually across ocean phases.
+const BASELINES=['calm','moderate','storm','dusk','night'];
 let browser;try{
  browser=await chromium.launch({headless:true,args:['--enable-webgl','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-sandbox']});
- const page=await browser.newPage({viewport:{width:800,height:600}});const errors=[];
- page.on('pageerror',e=>errors.push(e.message));page.on('console',msg=>{if(msg.type()==='error'&&/shader|webgl|program|error:|invalid/i.test(msg.text()))errors.push(msg.text());});
- await page.route('https://unpkg.com/three@0.170.0/build/three.module.js',route=>route.fulfill({path:resolve(root,'node_modules/three/build/three.module.js'),contentType:'text/javascript'}));
- await page.goto('http://127.0.0.1:'+server.address().port,{waitUntil:'load'});
+ const errors=[];
+ async function openPage(path){
+  const page=await browser.newPage({viewport:{width:800,height:600}});
+  page.on('pageerror',e=>errors.push(path+': '+e.message));page.on('console',msg=>{if(msg.type()==='error'&&/shader|webgl|program|error:|invalid/i.test(msg.text()))errors.push(path+': '+msg.text());});
+  await page.route('https://unpkg.com/three@0.170.0/build/three.module.js',route=>route.fulfill({path:resolve(root,'node_modules/three/build/three.module.js'),contentType:'text/javascript'}));
+  await page.goto(base+path,{waitUntil:'load'});
+  return page;
+ }
+ async function collectShownErrors(page,path){const shown=await page.locator('#err').textContent();if(shown.trim())errors.push(path+': '+shown);}
+
+ const page=await openPage('/');
  await page.waitForFunction(()=>document.querySelector('#fps').textContent.includes('fps'),{},{timeout:90000});
  if(await page.locator('#seaPreset').inputValue()!=='moderate')throw Error('Moderate must be the initial sea preset');if(await page.locator('#presetDamaged').count())throw Error('Obsolete vessel controls present');
+ const status=await page.evaluate(()=>({mode:window.__ocean?.mode,caps:window.__ocean?.caps}));
+ if(!status.mode||!status.caps)throw Error('Ocean status not exposed');
+ console.log('ocean mode',JSON.stringify(status.mode),'caps',JSON.stringify(status.caps));
  await page.selectOption('#quality','medium');await page.selectOption('#seaPreset','storm');
  await page.waitForTimeout(1800);await page.screenshot({path:'water-storm.png'});
  await page.click('#openWorkshop');await page.selectOption('#labMode','single');await page.waitForTimeout(1500);await page.screenshot({path:'water-workshop.png'});
  await page.click('#closeWorkshop');await page.selectOption('#quality','low');await page.waitForTimeout(800);
- const shown=await page.locator('#err').textContent();if(shown.trim())errors.push(shown);
+ await collectShownErrors(page,'/');await page.close();
+
+ const legacy=await openPage('/?ocean=legacy');
+ await legacy.waitForFunction(()=>window.__ocean?.mode,{},{timeout:90000});
+ if((await legacy.evaluate(()=>window.__ocean.mode.mode))!=='legacy')throw Error('?ocean=legacy must force the legacy ocean');
+ await legacy.close();
+
+ for(const name of BASELINES){
+  const path=`/?seed=7&scenario=${name}&frames=24`;
+  const p=await openPage(path);
+  await p.waitForFunction(()=>window.__ocean?.captureDone,{},{timeout:120000});
+  await p.evaluate(()=>document.body.classList.add('immersive'));
+  await p.screenshot({path:`water-baseline-${name}.png`});
+  await collectShownErrors(p,path);await p.close();
+ }
  if(errors.length)throw Error(errors.join('\n'));
 }finally{await browser?.close();server.close();}
