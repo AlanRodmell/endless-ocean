@@ -1,11 +1,11 @@
-import { runOptions, SCENARIOS } from "./runMode.js?v=0.15.1";
+import { runOptions, SCENARIOS } from "./runMode.js?v=0.16.0";
 import * as THREE from "three";
-import { createOceanSystem, SKY_GLSL } from "./ocean.js?v=0.15.1";
-import { detectOceanCaps, resolveOceanMode } from "./gpuCaps.js?v=0.15.1";
-import { createGpuTimer } from "./gpuTimer.js?v=0.15.1";
-import { windSeaParams, beaufort, G as GRAVITY, TAU } from "./oceanSpectrum.js?v=0.15.1";
-import { createBoatSystem, DECK_BOUNDS } from "./boat.js?v=0.15.1";
-import { createAudioSystem } from "./audio.js?v=0.15.1";
+import { createOceanSystem, SKY_GLSL } from "./ocean.js?v=0.16.0";
+import { detectOceanCaps, resolveOceanMode } from "./gpuCaps.js?v=0.16.0";
+import { createGpuTimer } from "./gpuTimer.js?v=0.16.0";
+import { windSeaParams, beaufort, G as GRAVITY, TAU } from "./oceanSpectrum.js?v=0.16.0";
+import { createBoatSystem, DECK_BOUNDS } from "./boat.js?v=0.16.0";
+import { createAudioSystem } from "./audio.js?v=0.16.0";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("c");
@@ -279,6 +279,7 @@ $("swellDir").oninput = (e) => { swellDirDeg = +e.target.value; updateSeaOutputs
 $("chop").oninput = (e) => (baseChop = +e.target.value);
 $("big").oninput = (e) => { baseBig = +e.target.value; updateSeaOutputs(); };
 $("var").oninput = (e) => (vari = +e.target.value);
+$("freakWaves").onchange = (e) => ocean.setFreakWaves(e.target.checked);
 updateSeaOutputs();
 $("cyc").oninput = (e) => (cycSpd = +e.target.value);
 $("sun").oninput = (e) => {
@@ -331,6 +332,8 @@ if(oceanMode.mode==="fft"){
 $("waveModel").value=fftActive?"fft":"hybrid";
 applyWaveModel();
 oceanStatus.agreement=()=>ocean.debugAgreement();
+oceanStatus.triggerFreakWave=(tau)=>ocean.triggerFreakWave(tau);
+oceanStatus.rogue=()=>ocean.rogueStatus;
 const oceanLabel=()=>ocean.mode==="fft"?"Ocean FFT":`Ocean legacy (${oceanStatus.mode.mode==="legacy"?oceanStatus.mode.reason:"selected"})`;
 
 // ---- Resize ----
@@ -536,6 +539,8 @@ function frame(now) {
     $("waveStats").textContent=`Sampled Hs ${measuredSea.hs.toFixed(1)} m · surface range ${measuredSea.range.toFixed(1)} m · session max ${largestRange.toFixed(1)} m`;
     $("pos").textContent = `Estimated Hs ${Math.hypot(seaAmp,seaSwell).toFixed(1)} m · drift ${wx} m, ${wz} m`;
     updateSeaReadout();
+    const rogue = ocean.rogueStatus;
+    if (rogue.active && rogue.crest > 0.3) $("bt").textContent += ` · ⚠ freak wave ${rogue.peakCrest.toFixed(1)} m crest ${rogue.tau < 0 ? `in ${(-rogue.tau).toFixed(0)} s` : "passing"} (${rogue.distance.toFixed(0)} m)`;
   }
   if (cnt === 45) {
     const avg = acc / cnt;

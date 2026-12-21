@@ -1,5 +1,5 @@
 // Builds a complete sea set off the main thread (CPU physics modes + GPU h0 textures).
-import { buildSeaSet } from "./oceanSpectrum.js?v=0.15.1";
+import { buildSeaSet } from "./oceanSpectrum.js?v=0.16.0";
 
 self.onmessage = (event) => {
   const { id, args } = event.data;

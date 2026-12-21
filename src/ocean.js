@@ -1,13 +1,45 @@
 import * as THREE from "three";
-import {createSpectralBand} from "./spectral.js?v=0.15.1";
-import {groupAmplitudes,surfaceStatistics,blendStormSpectrum,stormChopBudget} from "./waveSpectrum.js?v=0.15.1";
-import {makeLabWaves} from "./waveLab.js?v=0.15.1";
-import {createOceanField} from "./oceanField.js?v=0.15.1";
-import {createOceanGpu} from "./oceanGpu.js?v=0.15.1";
-import {buildSeaSet,CASCADE_LENGTHS,REPEAT_PERIOD,slopeVarianceTable} from "./oceanSpectrum.js?v=0.15.1";
-import {createInteractionFoam} from "./interactionFoam.js?v=0.15.1";
-import {foamCascadeParams,positiveMod,FOAM_DECAY_ACTIVE,FOAM_DECAY_RESIDUAL,FOAM_RESIDUAL_RATE,FOAM_WIND_DRIFT} from "./foamMath.js?v=0.15.1";
+import {createSpectralBand} from "./spectral.js?v=0.16.0";
+import {groupAmplitudes,surfaceStatistics,blendStormSpectrum,stormChopBudget} from "./waveSpectrum.js?v=0.16.0";
+import {makeLabWaves} from "./waveLab.js?v=0.16.0";
+import {createOceanField} from "./oceanField.js?v=0.16.0";
+import {createOceanGpu} from "./oceanGpu.js?v=0.16.0";
+import {buildSeaSet,CASCADE_LENGTHS,REPEAT_PERIOD,slopeVarianceTable} from "./oceanSpectrum.js?v=0.16.0";
+import {createInteractionFoam} from "./interactionFoam.js?v=0.16.0";
+import {foamCascadeParams,positiveMod,FOAM_DECAY_ACTIVE,FOAM_DECAY_RESIDUAL,FOAM_RESIDUAL_RATE,FOAM_WIND_DRIFT} from "./foamMath.js?v=0.16.0";
 const INTERACT_SIZE = 256, INTERACT_EXTENT = 128;
+import {createRogueEvent,rogueAccumulate,nextRogueDelay,ROGUE_COMPONENTS} from "./rogueWave.js?v=0.16.0";
+
+// Freak-wave group evaluated in both ocean shaders (mirrors rogueWave.js).
+const ROGUE_GLSL = `
+uniform vec4 uRogueComp[${ROGUE_COMPONENTS}]; // (kx, kz, omega, amplitude)
+uniform vec4 uRogueA; // (focus x, focus z, tau, active)
+uniform vec4 uRogueB; // (dir x, dir z, group speed, 1/sigmaTime^2)
+uniform vec2 uRogueC; // (1/sigmaAlong^2, 1/sigmaAcross^2)
+void rogueAdd(vec2 x0, inout vec3 disp, inout vec4 der, inout float dxz, inout float crest) {
+  if (uRogueA.w < 0.5) return;
+  vec2 e = x0 - uRogueA.xy;
+  float tau = uRogueA.z;
+  float du = dot(e, uRogueB.xy) - uRogueB.z * tau, dv = -e.x * uRogueB.y + e.y * uRogueB.x;
+  float W = exp(-0.5 * (du * du * uRogueC.x + dv * dv * uRogueC.y + tau * tau * uRogueB.w));
+  if (W < 1e-4) return;
+  float dx = 0.0, dz = 0.0, sc = 0.0, sxs = 0.0, szs = 0.0, dxx = 0.0, dzz = 0.0, dxzS = 0.0;
+  for (int j = 0; j < ${ROGUE_COMPONENTS}; j++) {
+    vec4 c = uRogueComp[j];
+    float k = max(length(c.xy), 1e-6);
+    vec2 u = c.xy / k;
+    float ph = dot(c.xy, e) - c.z * tau;
+    float cs = cos(ph) * c.w, sn = sin(ph) * c.w;
+    dx -= u.x * sn; dz -= u.y * sn; sc += cs;
+    sxs -= c.x * sn; szs -= c.y * sn;
+    dxx -= c.x * u.x * cs; dzz -= c.y * u.y * cs; dxzS -= c.x * u.y * cs;
+  }
+  vec2 Wg = W * vec2(-uRogueC.x * du * uRogueB.x + uRogueC.y * dv * uRogueB.y, -uRogueC.x * du * uRogueB.y - uRogueC.y * dv * uRogueB.x);
+  disp += vec3(W * dx, W * sc, W * dz);
+  der += vec4(W * sxs + Wg.x * sc, W * szs + Wg.y * sc, W * dxx, W * dzz);
+  dxz += W * dxzS;
+  crest = max(crest, W * sc);
+}`;
 
 const FFT_SEED = 7;
 const FFT_SIZE = 256;
@@ -214,6 +246,7 @@ export function createOceanSystem() {
     try{
       glRenderer=renderer;
       field=createOceanField({seed:FFT_SEED});
+      field.setExtra(rogueField);
       gpu=createOceanGpu(renderer,{lengths:CASCADE_LENGTHS,size:FFT_SIZE,floatLinear:caps.floatLinear,anisotropy});
       const set=buildSeaSet({sea,seed:FFT_SEED,gpuSize:FFT_SIZE});
       field.setModes(set.cpu,set.spec);gpu.setSet(set.gpu);seaSync.target={...sea};applySlopeTable(set.spec);
@@ -222,7 +255,7 @@ export function createOceanSystem() {
       const disp=gpu.displacementTextures(),deriv=gpu.derivativeTextures();
       for(let i=0;i<4;i++){uniforms["uDisp"+i].value=disp[i];uniforms["uDeriv"+i].value=deriv[i];}
       try{
-        seaSync.worker=new Worker(new URL("./seaWorker.js?v=0.15.1",import.meta.url),{type:"module"});
+        seaSync.worker=new Worker(new URL("./seaWorker.js?v=0.16.0",import.meta.url),{type:"module"});
         seaSync.worker.onmessage=(e)=>onSeaBuilt(e.data);
         seaSync.worker.onerror=()=>{seaSync.worker=null;seaSync.building=false;};
       }catch{seaSync.worker=null;}
@@ -232,6 +265,40 @@ export function createOceanSystem() {
       gpu?.dispose();gpu=null;field=null;return false;
     }
   }
+  // ---- Freak waves: rare by default, frequent when toggled ----
+  const rogue={frequent:false,event:null,tau:0,tauEnd:0,wait:nextRogueDelay(Math.random,false)};
+  function setFreakWaves(on){rogue.frequent=!!on;rogue.wait=on?Math.min(rogue.wait,8+Math.random()*7):Math.max(rogue.wait,nextRogueDelay(Math.random,false));}
+  function startRogue(startTau){
+    if(!field?.spectrum||effectiveMode!=="fft")return false;
+    const spec=field.spectrum,b=uniforms.uBoat.value,ox=uniforms.uOrigin.value.x,oz=uniforms.uOrigin.value.y;
+    const useWind=spec.wind.hs>=spec.swell.hs,ux=useWind?spec.windCos:spec.swellCos,uz=useWind?spec.windSin:spec.swellSin;
+    // Focus close to the boat so the crest passes through the scene.
+    const along=(Math.random()-0.3)*40,across=(Math.random()-0.5)*50;
+    const ev=createRogueEvent({spec,hs:field.hs,focusX:b.x+ux*along-uz*across+ox,focusZ:b.y+uz*along+ux*across+oz,crestFactor:1.35+Math.random()*0.35,seed:(Math.random()*4294967296)>>>0});
+    for(let j=0;j<ROGUE_COMPONENTS;j++)uniforms.uRogueComp.value[j].set(ev.comps[j*4],ev.comps[j*4+1],ev.comps[j*4+2],ev.comps[j*4+3]);
+    rogue.event=ev;rogue.tau=Number.isFinite(startTau)?startTau:-3*ev.sigmaTime;rogue.tauEnd=3*ev.sigmaTime;
+    return true;
+  }
+  function updateRogue(dt){
+    const u=uniforms;
+    if(rogue.event){rogue.tau+=dt;if(rogue.tau>rogue.tauEnd){rogue.event=null;rogue.wait=nextRogueDelay(Math.random,rogue.frequent);}}
+    else if(effectiveMode==="fft"&&field.hs>0.3){rogue.wait-=dt;if(rogue.wait<=0&&!startRogue())rogue.wait=5;}
+    const ev=rogue.event;
+    if(!ev||effectiveMode!=="fft"){u.uRogueA.value.w=0;return;}
+    u.uRogueA.value.set(ev.focusX-u.uOrigin.value.x,ev.focusZ-u.uOrigin.value.y,rogue.tau,1);
+    u.uRogueB.value.set(ev.ux,ev.uz,ev.cg,1/(ev.sigmaTime*ev.sigmaTime));
+    u.uRogueC.value.set(1/(ev.sigmaAlong*ev.sigmaAlong),1/(ev.sigmaAcross*ev.sigmaAcross));
+  }
+  function rogueField(x,z,acc,dispOnly){
+    const ev=rogue.event;if(!ev)return;
+    rogueAccumulate(ev,x,z,ev.focusX-uniforms.uOrigin.value.x,ev.focusZ-uniforms.uOrigin.value.y,rogue.tau,acc,dispOnly);
+  }
+  function rogueStatus(){
+    const ev=rogue.event;if(!ev)return{active:false,frequent:rogue.frequent,nextIn:rogue.wait};
+    const b=uniforms.uBoat.value,dx=ev.focusX-uniforms.uOrigin.value.x-b.x,dz=ev.focusZ-uniforms.uOrigin.value.y-b.y;
+    return{active:true,frequent:rogue.frequent,tau:rogue.tau,crest:ev.crest*Math.exp(-0.5*rogue.tau*rogue.tau/(ev.sigmaTime*ev.sigmaTime)),peakCrest:ev.crest,distance:Math.hypot(dx,dz)};
+  }
+
   function setSea(sea,immediate=false){
     seaSync.pending=sea;
     if(immediate&&gpu){const set=buildSeaSet({sea,seed:FFT_SEED,gpuSize:FFT_SIZE});field.setModes(set.cpu,set.spec);gpu.setSet(set.gpu);seaSync.target={...sea};seaSync.blend=1;applySlopeTable(set.spec);foamStats=set.gpu.map(g=>({slopeVariance:g.slopeVariance,firstMoment:g.firstMoment}));}
@@ -243,6 +310,7 @@ export function createOceanSystem() {
     if(seaSync.blend<1){seaSync.blend=Math.min(1,seaSync.blend+dtWave/SEA_BLEND_SECONDS);field.setBlend(seaSync.blend);gpu.setBlend(seaSync.blend);}
     if(effectiveMode!=="fft")return;
     fftTime=(fftTime+dtWave)%REPEAT_PERIOD;
+    updateRogue(dtWave);
     field.setChop(uniforms.uChop.value);uniforms.uFftChop.value=uniforms.uChop.value;
     field.update(fftTime);
     uniforms.uSeaHs.value=Math.max(0.05,field.hs);
@@ -345,6 +413,7 @@ export function createOceanSystem() {
     uSlopeVar:{value:new Float32Array(16)},uSlopeK:{value:new THREE.Vector3(1,1,1)},uCapVar:{value:0.002},uSeaHs:{value:1},uEnvMap:{value:null},
     uFoam0:{value:null},uFoam1:{value:null},uFoam2:{value:null},uFoam3:{value:null},
     uInteract:{value:null},uInteractOrigin:{value:new THREE.Vector2()},uInteractExtent:{value:INTERACT_EXTENT},
+    uRogueComp:{value:Array.from({length:ROGUE_COMPONENTS},()=>new THREE.Vector4())},uRogueA:{value:new THREE.Vector4()},uRogueB:{value:new THREE.Vector4(1,0,1,1)},uRogueC:{value:new THREE.Vector2(1,1)},
     uGrid:{value:new THREE.Vector3(700,0.16,280)},
   };
 
@@ -379,6 +448,7 @@ uniform vec4 uCascade[4];     // (1/L, u offset, v offset, texels per metre)
 uniform vec2 uCascadeFade[4]; // camera-distance fade (start, end)
 uniform float uFftChop;
 uniform vec3 uGrid;           // (radius, centre fraction, segments) of the radial grid
+${ROGUE_GLSL}
 float gridSpacing(float a) {
   return 2.0 * uGrid.x / uGrid.z * sqrt(uGrid.y * uGrid.y + 4.0 * (1.0 - uGrid.y) * min(a, uGrid.x) / uGrid.x);
 }
@@ -421,6 +491,8 @@ void main() {
   CASCADE(1, uDisp1, uDeriv1)
   CASCADE(2, uDisp2, uDeriv2)
   CASCADE(3, uDisp3, uDeriv3)
+  float rogueCrestV = 0.0;
+  rogueAdd(p.xz, disp, der, dxz, rogueCrestV);
   o = vec3(uFftChop * disp.x, disp.y, uFftChop * disp.z);
   tx = vec3(1.0 + uFftChop * der.z, der.x, uFftChop * dxz);
   tz = vec3(uFftChop * dxz, der.y, 1.0 + uFftChop * der.w);
@@ -502,6 +574,7 @@ uniform float uFftChop;
 uniform float uSlopeVar[16];
 uniform vec3 uSlopeK; // (k0, steps per ln-unit, kMax)
 uniform float uCapVar;
+${ROGUE_GLSL}
 uniform sampler2D uFoam0, uFoam1, uFoam2, uFoam3, uInteract;
 uniform vec2 uInteractOrigin;
 uniform float uInteractExtent;
@@ -604,6 +677,10 @@ void main() {
   FCASCADE(1, uDisp1, uDeriv1, true)
   FCASCADE(2, uDisp2, uDeriv2, false)
   FCASCADE(3, uDisp3, uDeriv3, false)
+  // Freak-wave group: large scale, so it shapes both macro and pixel normals.
+  vec3 rogueDisp = vec3(0.0); vec4 rogueDer = vec4(0.0); float rogueDxz = 0.0, rogueCrest = 0.0;
+  rogueAdd(vUv0, rogueDisp, rogueDer, rogueDxz, rogueCrest);
+  der += rogueDer; derMacro += rogueDer; dxz += rogueDxz; dxzMacro += rogueDxz;
   vec3 ptx = vec3(1.0 + uFftChop * der.z, der.x, uFftChop * dxz);
   vec3 ptz = vec3(uFftChop * dxz, der.y, 1.0 + uFftChop * der.w);
   vec3 pixelN = normalize(cross(ptz, ptx));
@@ -810,6 +887,8 @@ void main() {
   FFOAM(3, uFoam3)
   float foamActive = clamp(foamRG.x, 0.0, 1.0), residual = clamp(foamRG.y, 0.0, 1.0);
   float crestFoam = foamActive * mix(0.78, 1.0, smoothstep(0.3, 0.7, fn));
+  // A freak crest steep enough to compress the surface spills into whitewater.
+  crestFoam = max(crestFoam, smoothstep(0.35, 0.75, pixelJ) * smoothstep(0.25, 0.6, rogueCrest / max(uSeaHs, 0.1)) * mix(0.7, 1.0, fn));
   // Residual foam opens into lace as it thins (cellular bubble rafts).
   float lacy = smoothstep(mix(0.80, 0.16, residual), mix(0.96, 0.50, residual), web);
   float windRowStrength = smoothstep(0.95, 2.2, uWindStrength + uStormMix * 0.85) * (1.0 - smoothstep(140.0, 420.0, dist));
@@ -1258,6 +1337,9 @@ void main() {
     setLegacyPeaks,
     setMode,
     attachRenderer,
+    setFreakWaves,
+    triggerFreakWave: startRogue,
+    get rogueStatus() { return rogueStatus(); },
     setEnvironment,
     setSea,
     debugAgreement,

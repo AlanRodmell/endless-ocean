@@ -6,7 +6,7 @@
 // sample(x, z, out, iterations) matches the legacy ocean.sampleWaveField API:
 //   { h, nx, ny, nz, vx, vy, vz, compression }
 
-import { CASCADE_LENGTHS, BAND_INDEX, REPEAT_PERIOD, cascadeBands, buildCascade, seaSpectrum } from "./oceanSpectrum.js?v=0.15.1";
+import { CASCADE_LENGTHS, BAND_INDEX, REPEAT_PERIOD, cascadeBands, buildCascade, seaSpectrum } from "./oceanSpectrum.js?v=0.16.0";
 
 // Field layout per grid point.
 const F_H = 0, F_VY = 1, F_DX = 2, F_DZ = 3, F_VX = 4, F_VZ = 5, F_SX = 6, F_SZ = 7, F_DXX = 8, F_DZZ = 9, F_DXZ = 10;
@@ -63,6 +63,8 @@ export function createOceanField({ lengths = CASCADE_LENGTHS, n = 64, bandIndex 
   const wx = new Float64Array(4), wz = new Float64Array(4);
   const acc = new Float64Array(STRIDE);
   let chop = 1, time = 0, spec = null, variance = 0, slopeVariance = 0, blend = 0, nextSpec = null;
+  // Optional extra wave source (e.g. freak waves): fn(x, z, acc, dispOnly) adds into acc.
+  let extra = null;
 
   function linkNegatives(m) {
     const lookup = new Map();
@@ -187,11 +189,13 @@ export function createOceanField({ lengths = CASCADE_LENGTHS, n = 64, bandIndex 
     for (let it = 0; it < iterations && chop > 0; it++) {
       acc[F_DX] = 0; acc[F_DZ] = 0;
       for (const c of cascades) accumulate(c, px, pz, F_DX, 2);
+      if (extra) extra(px, pz, acc, true);
       px = x - chop * acc[F_DX];
       pz = z - chop * acc[F_DZ];
     }
     acc.fill(0);
     for (const c of cascades) accumulate(c, px, pz, 0, STRIDE);
+    if (extra) extra(px, pz, acc, false);
     const jxx = 1 + chop * acc[F_DXX], jzz = 1 + chop * acc[F_DZZ], jxz = chop * acc[F_DXZ];
     const sx = acc[F_SX], sz = acc[F_SZ];
     // Tangents tx = (jxx, sx, jxz), tz = (jxz, sz, jzz); normal = tz x tx.
@@ -223,6 +227,7 @@ export function createOceanField({ lengths = CASCADE_LENGTHS, n = 64, bandIndex 
     get blend() { return blend; },
     repeatPeriod,
     setChop(value) { chop = Math.max(0, value); },
+    setExtra(fn) { extra = typeof fn === "function" ? fn : null; },
     get chop() { return chop; },
     get time() { return time; },
     get spectrum() { return spec; },

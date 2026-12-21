@@ -34,6 +34,15 @@ let browser;try{
   if(!agree)throw Error('GPU/CPU agreement unavailable');
   // Cascades 0-2 are fully inside the CPU band: the rendered and physics heights must match.
   for(const c of agree.cascades.slice(0,3))if(!c||!(c.maxErr<0.01))throw Error('GPU and CPU ocean disagree: '+JSON.stringify(c));
+  // Freak wave: start just before focus and confirm the physics surface rises.
+  await page.selectOption('#seaPreset','rough');await page.waitForTimeout(1500);
+  const started=await page.evaluate(()=>window.__ocean.triggerFreakWave(-2));
+  if(!started)throw Error('Freak wave did not start');
+  await page.waitForTimeout(1500);
+  const rogue=await page.evaluate(()=>window.__ocean.rogue());
+  console.log('freak wave',JSON.stringify(rogue));
+  if(!rogue.active||!(rogue.peakCrest>0.5))throw Error('Freak wave not active: '+JSON.stringify(rogue));
+  await page.screenshot({path:'water-freak.png'});
  }
  await page.selectOption('#quality','medium');await page.selectOption('#seaPreset','storm');
  await page.waitForTimeout(1800);await page.screenshot({path:'water-storm.png'});

@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <title>Endless Ocean — Hybrid Seas v0.15.1</title>
+    <title>Endless Ocean — Hybrid Seas v0.16.0</title>
     <style>
       :root {
         box-sizing: border-box;
@@ -215,7 +215,7 @@
 
     <div id="ui">
       <div class="panel-header">
-        <span class="title">Endless Ocean <small>v0.15.1</small></span>
+        <span class="title">Endless Ocean <small>v0.16.0</small></span>
         <div class="header-actions">
           <button id="audioBtn" title="Toggle ocean audio">
             Audio: Off
@@ -295,6 +295,7 @@
           <label><span>Swell direction <output id="swellDirOut"></output></span><input id="swellDir" type="range" min="0" max="360" step="5" value="60" disabled title="Applies with the FFT ocean (next phase)"/></label>
           <label>Crest sharpness <input id="chop" type="range" min="0" max="1" step="0.05" value="0.8" title="Horizontal choppiness of wave crests"/></label>
           <label>Gustiness <input id="var" type="range" min="0" max="1" step="0.05" value="0.5" title="Slow natural variation of wind speed"/></label>
+          <label>Frequent freak waves <input id="freakWaves" type="checkbox" title="Rogue waves with crests 1.35-1.7x the significant wave height. Off: rare (about one every 30 minutes, as at sea). On: roughly one a minute."/></label>
           <div id="seaReadout" aria-live="off"></div>
         </div>
       </div>
@@ -328,6 +329,6 @@
       );
       window.__showErr = showErr;
     </script>
-    <script type="module" src="./src/main.js?v=0.15.1"></script>
+    <script type="module" src="./src/main.js?v=0.16.0"></script>
   </body>
 </html>
