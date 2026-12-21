@@ -259,6 +259,27 @@ export function buildSeaSet({ sea, lengths = CASCADE_LENGTHS, bandIndex = BAND_I
   return { spec, cpu, gpu: gpuData, lengths: [...lengths], bandIndex, seed, repeatPeriod };
 }
 
+// Omnidirectional slope variance of waves with wavenumber in [k, kMax], sampled
+// on 16 log-spaced k, plus the capillary residual up to the Cox-Munk total
+// mean-square slope (0.003 + 0.00512 U10) for waves beyond the finest cascade.
+export function slopeVarianceTable(spec, lengths = CASCADE_LENGTHS, size = 256) {
+  const k0 = TAU / lengths[0], kMax = (Math.PI * size) / lengths[lengths.length - 1];
+  const stepsPerLn = 15 / Math.log(kMax / k0);
+  const density = (k) => {
+    const w = Math.sqrt(G * k);
+    return k * k * (jonswap(w, spec.wind) + jonswap(w, spec.swell)) * 0.5 * Math.sqrt(G / k);
+  };
+  const table = new Float32Array(16);
+  for (let i = 0; i < 16; i++) {
+    const ka = k0 * Math.exp(i / stepsPerLn), n = 240, r = Math.log(kMax / ka);
+    let sum = 0, prevK = ka, prevD = density(ka);
+    for (let j = 1; j <= n; j++) { const k = ka * Math.exp((r * j) / n), d = density(k); sum += 0.5 * (d + prevD) * (k - prevK); prevK = k; prevD = d; }
+    table[i] = i === 15 ? 0 : sum;
+  }
+  const coxMunk = 0.003 + 0.00512 * (spec.wind.u10 || 0);
+  return { table, k0, kMax, stepsPerLn, capVar: Math.max(0.0006, coxMunk - table[0]), total: table[0] };
+}
+
 // ---- Readouts --------------------------------------------------------------
 const BEAUFORT = [
   [0.5, "Calm"], [1.6, "Light air"], [3.4, "Light breeze"], [5.5, "Gentle breeze"],

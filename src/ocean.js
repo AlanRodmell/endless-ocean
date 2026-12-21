@@ -4,13 +4,14 @@ import {groupAmplitudes,surfaceStatistics,blendStormSpectrum,stormChopBudget} fr
 import {makeLabWaves} from "./waveLab.js";
 import {createOceanField} from "./oceanField.js";
 import {createOceanGpu} from "./oceanGpu.js";
-import {buildSeaSet,CASCADE_LENGTHS,REPEAT_PERIOD} from "./oceanSpectrum.js";
+import {buildSeaSet,CASCADE_LENGTHS,REPEAT_PERIOD,slopeVarianceTable} from "./oceanSpectrum.js";
 
 const FFT_SEED = 7;
 const FFT_SIZE = 256;
 const SEA_BLEND_SECONDS = 1.2;
 // Camera-distance fade per cascade (visual only; avoids distant aliasing).
 const CASCADE_FADE = [[1e6, 2e6], [2500, 5000], [900, 1800], [220, 520]];
+
 
 // ---- Shared Gerstner wave spectrum ----
 export const WIND_ANGLE = 0.5;
@@ -89,7 +90,10 @@ vec3 skyColor(vec3 rd) {
 
   float sg = max(dot(rd, normalize(uSun)), 0.0);
   vec3 col = mix(hor, zen, pow(max(rd.y, 0.0), 0.5));
-  col += sunCol() * (pow(sg, 6.0) * 0.04 + pow(sg, 64.0) * 0.12 + smoothstep(0.9996, 0.9998, sg) * 2.0);
+  col += sunCol() * (pow(sg, 6.0) * 0.04 + pow(sg, 64.0) * 0.12);
+#ifndef SKY_NO_SUN_DISK
+  col += sunCol() * smoothstep(0.9996, 0.9998, sg) * 2.0;
+#endif
 
   vec3 cc = mix(vec3(0.8), vec3(1.0, 0.6, 0.45), warm) * (0.03 + 0.97 * dy);
   float ov = smoothstep(0.5, 1.0, uCloud);
@@ -181,10 +185,19 @@ export function createOceanSystem() {
     const ang=(x,y)=>Math.abs(Math.atan2(Math.sin(x-y),Math.cos(x-y)))>0.01;
     return rel(a.u10,b.u10,0.05)||rel(a.fetchKm,b.fetchKm,1)||rel(a.swellHs,b.swellHs,0.02)||rel(a.swellTp,b.swellTp,0.05)||ang(a.windDir,b.windDir)||ang(a.swellDir,b.swellDir);
   }
+  function applySlopeTable(spec){const s=slopeVarianceTable(spec);uniforms.uSlopeVar.value.set(s.table);uniforms.uSlopeK.value.set(s.k0,s.stepsPerLn,s.kMax);uniforms.uCapVar.value=s.capVar;}
+  // Roughness-prefiltered sky from the PMREM environment (CubeUV layout).
+  function setEnvironment(texture){
+    uniforms.uEnvMap.value=texture||null;
+    const h=texture?.image?.height;if(!h)return;
+    const maxMip=Math.log2(h)-2,texelHeight=1/h,texelWidth=1/(3*Math.max(Math.pow(2,maxMip),7*16));
+    const d=waterMat.defines;
+    if(d.CUBEUV_TEXEL_HEIGHT!==texelHeight||d.CUBEUV_TEXEL_WIDTH!==texelWidth){Object.assign(d,{ENVMAP_TYPE_CUBE_UV:"",CUBEUV_TEXEL_WIDTH:texelWidth,CUBEUV_TEXEL_HEIGHT:texelHeight,CUBEUV_MAX_MIP:maxMip+".0"});waterMat.needsUpdate=true;}
+  }
   function onSeaBuilt(data){
     seaSync.building=false;
     if(data.error){seaSync.error=data.error;return;}
-    field.blendTo(data.set.cpu,data.set.spec);gpu.blendTo(data.set.gpu);seaSync.blend=0;
+    field.blendTo(data.set.cpu,data.set.spec);gpu.blendTo(data.set.gpu);seaSync.blend=0;applySlopeTable(data.set.spec);
   }
   function requestSeaBuild(sea){
     seaSync.building=true;seaSync.sinceBuild=0;seaSync.target={...sea};
@@ -199,7 +212,7 @@ export function createOceanSystem() {
       field=createOceanField({seed:FFT_SEED});
       gpu=createOceanGpu(renderer,{lengths:CASCADE_LENGTHS,size:FFT_SIZE,floatLinear:caps.floatLinear,anisotropy});
       const set=buildSeaSet({sea,seed:FFT_SEED,gpuSize:FFT_SIZE});
-      field.setModes(set.cpu,set.spec);gpu.setSet(set.gpu);seaSync.target={...sea};
+      field.setModes(set.cpu,set.spec);gpu.setSet(set.gpu);seaSync.target={...sea};applySlopeTable(set.spec);
       const disp=gpu.displacementTextures(),deriv=gpu.derivativeTextures();
       for(let i=0;i<4;i++){uniforms["uDisp"+i].value=disp[i];uniforms["uDeriv"+i].value=deriv[i];}
       try{
@@ -215,7 +228,7 @@ export function createOceanSystem() {
   }
   function setSea(sea,immediate=false){
     seaSync.pending=sea;
-    if(immediate&&gpu){const set=buildSeaSet({sea,seed:FFT_SEED,gpuSize:FFT_SIZE});field.setModes(set.cpu,set.spec);gpu.setSet(set.gpu);seaSync.target={...sea};seaSync.blend=1;}
+    if(immediate&&gpu){const set=buildSeaSet({sea,seed:FFT_SEED,gpuSize:FFT_SIZE});field.setModes(set.cpu,set.spec);gpu.setSet(set.gpu);seaSync.target={...sea};seaSync.blend=1;applySlopeTable(set.spec);}
   }
   function updateFft(dtWave){
     if(!gpu)return;
@@ -226,6 +239,7 @@ export function createOceanSystem() {
     fftTime=(fftTime+dtWave)%REPEAT_PERIOD;
     field.setChop(uniforms.uChop.value);uniforms.uFftChop.value=uniforms.uChop.value;
     field.update(fftTime);
+    uniforms.uSeaHs.value=Math.max(0.05,field.hs);
     gpu.update(fftTime);
     field.cascades.forEach((c,i)=>uniforms.uCascade.value[i].set(1/c.L,c.offX/c.L+0.5/FFT_SIZE,c.offZ/c.L+0.5/FFT_SIZE,FFT_SIZE/c.L));
   }
@@ -298,6 +312,7 @@ export function createOceanSystem() {
     uCascade:{value:CASCADE_LENGTHS.map(L=>new THREE.Vector4(1/L,0.5/FFT_SIZE,0.5/FFT_SIZE,FFT_SIZE/L))},
     uCascadeFade:{value:CASCADE_FADE.map(([a,b])=>new THREE.Vector2(a,b))},
     uFftChop:{value:1},
+    uSlopeVar:{value:new Float32Array(16)},uSlopeK:{value:new THREE.Vector3(1,1,1)},uCapVar:{value:0.002},uSeaHs:{value:1},uEnvMap:{value:null},
     uGrid:{value:new THREE.Vector3(700,0.16,280)},
   };
 
@@ -348,6 +363,7 @@ float gridSpacing(float a) {
 varying vec3 vN;
 varying vec3 vWorld;
 varying float vH, vJ, vTrailJ;
+varying vec2 vUv0;
 
 float hullHalfBeam(float t) {
   return uBoatHull.x * (
@@ -419,6 +435,7 @@ void main() {
   }
 
   vN = normalize(cross(tz,tx));
+  vUv0 = p.xz;
   vWorld = wp;
   vH = o.y;
   vJ = J;
@@ -442,6 +459,37 @@ uniform vec4 uBoat, uBoatHull;
 uniform vec3 uWake[24];
 uniform vec4 uRipples[${RIPPLE_COUNT}];
 uniform vec3 uLampPos, uLampCol;
+uniform float uSeaHs;
+#ifdef OCEAN_FFT
+uniform sampler2D uDisp0, uDisp1, uDisp2, uDisp3, uDeriv0, uDeriv1, uDeriv2, uDeriv3;
+uniform vec4 uCascade[4];
+uniform vec2 uCascadeFade[4];
+uniform float uFftChop;
+// Slope variance of waves shorter than a wavenumber (log-spaced table) plus
+// capillary residual up to the Cox-Munk total; drives filtered roughness.
+uniform float uSlopeVar[16];
+uniform vec3 uSlopeK; // (k0, steps per ln-unit, kMax)
+uniform float uCapVar;
+float unresolvedSlopeVar(float footprint) {
+  float kf = 3.14159265 / max(footprint, 1e-4);
+  if (kf >= uSlopeK.z) return 0.0;
+  float x = clamp(log(kf / uSlopeK.x) * uSlopeK.y, 0.0, 15.0);
+  int i = int(floor(x));
+  return mix(uSlopeVar[i], uSlopeVar[min(i + 1, 15)], x - float(i));
+}
+#define FCASCADE(I, DISP, DERIV, MACRO) { \
+  vec2 cuv = vUv0 * uCascade[I].x + uCascade[I].yz; \
+  float cf = 1.0 - smoothstep(uCascadeFade[I].x, uCascadeFade[I].y, dist); \
+  vec4 cd = texture2D(DERIV, cuv) * cf; \
+  float cx = texture2D(DISP, cuv).w * cf; \
+  der += cd; dxz += cx; \
+  if (MACRO) { derMacro += cd; dxzMacro += cx; } }
+#endif
+#ifdef ENVMAP_TYPE_CUBE_UV
+uniform sampler2D uEnvMap;
+#include <cube_uv_reflection_fragment>
+#endif
+varying vec2 vUv0;
 
 varying vec3 vN;
 varying vec3 vWorld;
@@ -505,11 +553,36 @@ void main() {
   vec2 p = vWorld.xz + uOrigin;
   float fade = 1.0 - smoothstep(45.0, 240.0, dist);
 
+  vec2 crossWind=vec2(-uWind.y,uWind.x);
+#ifdef OCEAN_FFT
+  // Per-pixel normal from every cascade at the undisplaced surface position;
+  // anisotropic mip filtering removes sub-pixel waves, whose slope variance
+  // is restored below as microfacet roughness.
+  vec4 der = vec4(0.0), derMacro = vec4(0.0);
+  float dxz = 0.0, dxzMacro = 0.0;
+  FCASCADE(0, uDisp0, uDeriv0, true)
+  FCASCADE(1, uDisp1, uDeriv1, true)
+  FCASCADE(2, uDisp2, uDeriv2, false)
+  FCASCADE(3, uDisp3, uDeriv3, false)
+  vec3 ptx = vec3(1.0 + uFftChop * der.z, der.x, uFftChop * dxz);
+  vec3 ptz = vec3(uFftChop * dxz, der.y, 1.0 + uFftChop * der.w);
+  vec3 pixelN = normalize(cross(ptz, ptx));
+  float pixelJ = 1.0 - (ptx.x * ptz.z - ptx.z * ptz.x);
+  vec3 mtx = vec3(1.0 + uFftChop * derMacro.z, derMacro.x, uFftChop * dxzMacro);
+  vec3 mtz = vec3(uFftChop * dxzMacro, derMacro.y, 1.0 + uFftChop * derMacro.w);
+  vec3 macroN = normalize(cross(mtz, mtx));
+  float waveJ = mix(vJ, pixelJ, 0.6);
+  // Capillaries shorter than the finest cascade, near the camera only.
+  vec2 slope = (capillarySlope(p, normalize(uWind - crossWind * 0.8), 0.16, 4.1, 0.018)
+    + capillarySlope(p, normalize(uWind + crossWind * 0.5), 0.11, 1.9, 0.014)) * fade * uMicroDetail;
+  vec3 N = normalize(pixelN + vec3(-slope.x, 0.0, -slope.y));
+  float footprint = max(length(dFdx(vUv0)), length(dFdy(vUv0)));
+  float sigma2 = unresolvedSlopeVar(footprint) + uCapVar;
+#else
   vec2 g1 = grad(p * 0.55 + uWind * uTime * 0.48);
   vec2 g2 = grad(p * 1.85 - vec2(uWind.y, -uWind.x) * uTime * 0.34);
   vec2 g3=grad(p*5.2+uWind*uTime*0.73);
   float detail=mix(0.15,1.25,clamp(uWindStrength/2.0,0.0,1.0));
-  vec2 crossWind=vec2(-uWind.y,uWind.x);
   vec2 cap=capillarySlope(p,uWind,0.85,0.7,0.031)
     +capillarySlope(p,normalize(uWind+crossWind*0.43),0.37,2.4,0.026)
     +capillarySlope(p,normalize(uWind-crossWind*0.8),0.16,4.1,0.018)
@@ -521,6 +594,8 @@ void main() {
   vec2 slope=mix(oldSlope,wetSlope,uWetness)*fade*detail*uMicroDetail;
   vec3 macroN=normalize(vN);
   vec3 N = normalize(macroN + vec3(-slope.x,0.0,-slope.y));
+  float waveJ = vJ;
+#endif
 
   // Raindrop rings
   if (uRain > 0.01) {
@@ -546,7 +621,9 @@ void main() {
     }
   }
 
+#ifndef OCEAN_FFT
   N = normalize(mix(N, vec3(0.0, 1.0, 0.0), smoothstep(180.0, 560.0, dist) * 0.6));
+#endif
 
   float dy = dayFactor() * (1.0 - 0.35 * smoothstep(0.4, 1.0, uCloud) - 0.15 * uRain);
   float sunUp = smoothstep(-0.06, 0.0, uSun.y);
@@ -556,7 +633,23 @@ void main() {
   float ndv = clamp(dot(N, V), 0.02, 1.0);
   float fres = mix(0.02+0.98*pow(1.0-ndv,5.0),waterFresnel(ndv),uWetness);
   vec3 R = reflect(-V, N);
+  float rough=mix(0.035,0.22,clamp(uWindStrength/2.5,0.0,1.0));
+  float wetRough=mix(0.045,0.115,clamp(uWindStrength/2.5,0.0,1.0));
+  rough=mix(rough,wetRough,uWetness);
+#ifdef OCEAN_FFT
+  float specA2 = clamp(2.0 * sigma2, 0.0004, 0.5);
+#else
+  // Broaden subpixel glints to reduce flicker at distance.
+  float normalVariance=dot(dFdx(N),dFdx(N))+dot(dFdy(N),dFdy(N));
+  float specA2=clamp(rough*rough+min(normalVariance,.12)*0.12,0.0016,0.18);
+#endif
+#ifdef ENVMAP_TYPE_CUBE_UV
+  // Sky (without the sun disk) prefiltered for the surface roughness.
+  vec3 envSky = textureCubeUV(uEnvMap, normalize(vec3(R.x, max(0.005, R.y), R.z)), sqrt(sqrt(specA2))).rgb;
+  vec3 refl = mix(vec3(0.009,0.034,0.045)*(0.15+0.85*dayFactor()), envSky, smoothstep(-0.075, 0.035, R.y));
+#else
   vec3 refl = reflectedSky(R);
+#endif
   // Keep brighter reflections at glancing angles without whitening the water body.
   refl *= mix(1.0,1.12,uWetness);
   // Local planar reflection of the actual vessel and surrounding sky.
@@ -577,7 +670,11 @@ void main() {
   }
 
   // Deeper pelagic water color with subtle clarity & subsurface scattering near crests
+#ifdef OCEAN_FFT
+  float hn = clamp(vH / (1.3 * uSeaHs + 0.001) + 0.5, 0.0, 1.0);
+#else
   float hn = clamp(vH / (2.2 * uAmp + 3.2 * uBig + 0.001) + 0.5, 0.0, 1.0);
+#endif
   vec3 deepCol = vec3(0.003, 0.025, 0.058);
   vec3 shallowTint = vec3(0.015, 0.17, 0.21);
   float opticalDepth=0.5+2.5*(1.0-hn)+1.8*(1.0-ndv);
@@ -592,10 +689,10 @@ void main() {
 
   float sss = pow(clamp(dot(V, -L + N * 0.35) * 0.5 + 0.5, 0.0, 1.0), 4.0) * smoothstep(0.5, 0.85, hn);
   float backlight=max(0.0,dot(V,-L));
-  float thinCrest=smoothstep(0.08,0.40,vJ)*pow(backlight,2.0);
+  float thinCrest=smoothstep(0.08,0.40,waveJ)*pow(backlight,2.0);
   // Approximate local wave masking, not a ray-traced shadow. Use macro slopes
   // and compression so fine normals cannot create black stripe artifacts.
-  float crestMask=smoothstep(.12,.58,vJ);
+  float crestMask=smoothstep(.12,.58,waveJ);
   float leeward=1.0-smoothstep(-.18,.35,dot(macroN,L));
   float maskShadow=1.0-.32*leeward*crestMask*smoothstep(.04,.35,L.y)*(1.0-.75*uCloud);
   float pathLength=.18+1.6*(1.0-hn)+.65*(1.0-ndv);
@@ -610,16 +707,11 @@ void main() {
   vec3 H = normalize(L + V);
   float ndh = max(dot(N, H), 0.0);
   float F2 = 0.02 + 0.98 * pow(1.0 - max(dot(H, V), 0.0), 5.0);
-  float rough=mix(0.035,0.22,clamp(uWindStrength/2.5,0.0,1.0));
-  float wetRough=mix(0.045,0.115,clamp(uWindStrength/2.5,0.0,1.0));
-  rough=mix(rough,wetRough,uWetness);
-  // Broaden subpixel glints to reduce flicker at distance.
-  float normalVariance=dot(dFdx(N),dFdx(N))+dot(dFdy(N),dFdy(N));
-  float a2=clamp(rough*rough+min(normalVariance,.12)*0.12,0.0016,0.18);
+  float a2 = specA2;
   float denom=ndh*ndh*(a2-1.0)+1.0;
   float D=a2/max(0.0001,3.14159*denom*denom);
   float ndl=max(dot(N,L),0.0);
-  float k=rough*0.5;
+  float k=sqrt(a2)*0.5;
   float G=ndv/(ndv*(1.0-k)+k)*ndl/max(0.001,ndl*(1.0-k)+k);
   col += sc*min(18.0,D*G*F2/max(0.08,4.0*ndv))*mix(0.65,0.92,uWetness)*maskShadow;
   col += vec3(0.09,0.14,0.24)*uFlash;
@@ -636,7 +728,7 @@ void main() {
   }
 
   // ---- 3-Tier Lacy Ocean & Hull Foam ----
-  float z = vJ;
+  float z = waveJ;
   float zTrail = vTrailJ;
   float fn = noise(p * 1.3 + vec2(3.0, uTime * 0.08)) * 0.6 + noise(p * 3.1 - uTime * 0.16) * 0.4;
   vec2 foamP = vec2(dot(p, uWind), dot(p, crossWind));
@@ -1089,6 +1181,7 @@ void main() {
     setLegacyPeaks,
     setMode,
     attachRenderer,
+    setEnvironment,
     setSea,
     debugAgreement,
     get mode() { return effectiveMode; },

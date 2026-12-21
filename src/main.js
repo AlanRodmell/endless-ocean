@@ -87,6 +87,8 @@ const pmrem = new THREE.PMREMGenerator(renderer);
 pmrem.compileEquirectangularShader();
 const envScene = new THREE.Scene();
 const envSkyMat = new THREE.ShaderMaterial({
+  // The sun is a separate analytic light; keep its disk out of the environment.
+  defines: { SKY_NO_SUN_DISK: "" },
   uniforms: {
     uTime: ocean.uniforms.uTime,
     uSun: ocean.uniforms.uSun,
@@ -112,6 +114,7 @@ function refreshEnvironment() {
   if (envRT) envRT.dispose();
   envRT = next;
   scene.environment = envRT.texture;
+  ocean.setEnvironment(envRT.texture);
 }
 
 // Local scene reflection. One bounded render pass, disabled at low quality.
