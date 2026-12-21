@@ -26,6 +26,15 @@ let browser;try{
  const status=await page.evaluate(()=>({mode:window.__ocean?.mode,caps:window.__ocean?.caps}));
  if(!status.mode||!status.caps)throw Error('Ocean status not exposed');
  console.log('ocean mode',JSON.stringify(status.mode),'caps',JSON.stringify(status.caps));
+ if(status.caps.fftCapable&&status.mode.mode!=='fft')throw Error('FFT ocean should be the default on capable GPUs');
+ if(status.mode.mode==='fft'){
+  if(await page.locator('#waveModel').inputValue()!=='fft')throw Error('Wave model selector should show the FFT ocean');
+  const agree=await page.evaluate(()=>window.__ocean.agreement());
+  console.log('GPU/CPU agreement',JSON.stringify(agree));
+  if(!agree)throw Error('GPU/CPU agreement unavailable');
+  // Cascades 0-2 are fully inside the CPU band: the rendered and physics heights must match.
+  for(const c of agree.cascades.slice(0,3))if(!c||!(c.maxErr<0.01))throw Error('GPU and CPU ocean disagree: '+JSON.stringify(c));
+ }
  await page.selectOption('#quality','medium');await page.selectOption('#seaPreset','storm');
  await page.waitForTimeout(1800);await page.screenshot({path:'water-storm.png'});
  await page.click('#openWorkshop');await page.selectOption('#labMode','single');await page.waitForTimeout(1500);await page.screenshot({path:'water-workshop.png'});

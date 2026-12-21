@@ -6,7 +6,7 @@
 // sample(x, z, out, iterations) matches the legacy ocean.sampleWaveField API:
 //   { h, nx, ny, nz, vx, vy, vz, compression }
 
-import { CASCADE_LENGTHS, BAND_INDEX, cascadeBands, buildCascade, seaSpectrum } from "./oceanSpectrum.js";
+import { CASCADE_LENGTHS, BAND_INDEX, REPEAT_PERIOD, cascadeBands, buildCascade, seaSpectrum } from "./oceanSpectrum.js";
 
 // Field layout per grid point.
 const F_H = 0, F_VY = 1, F_DX = 2, F_DZ = 3, F_VX = 4, F_VZ = 5, F_SX = 6, F_SZ = 7, F_DXX = 8, F_DZZ = 9, F_DXZ = 10;
@@ -52,7 +52,7 @@ function cubicWeights(t, w) {
   w[3] = 0.5 * t3 - 0.5 * t2;
 }
 
-export function createOceanField({ lengths = CASCADE_LENGTHS, n = 64, bandIndex = BAND_INDEX, seed = 1, amplitudes = "exact" } = {}) {
+export function createOceanField({ lengths = CASCADE_LENGTHS, n = 64, bandIndex = BAND_INDEX, seed = 1, amplitudes = "exact", repeatPeriod = REPEAT_PERIOD } = {}) {
   if (bandIndex >= n / 2) throw Error("bandIndex must be below the grid Nyquist index");
   const inverse2 = makeFFT(n);
   const count = n * n;
@@ -62,44 +62,83 @@ export function createOceanField({ lengths = CASCADE_LENGTHS, n = 64, bandIndex 
   const work = Array.from({ length: 12 }, () => new Float64Array(count));
   const wx = new Float64Array(4), wz = new Float64Array(4);
   const acc = new Float64Array(STRIDE);
-  let chop = 1, time = 0, spec = null, variance = 0, slopeVariance = 0;
+  let chop = 1, time = 0, spec = null, variance = 0, slopeVariance = 0, blend = 0, nextSpec = null;
 
-  function setSea(sea) {
-    spec = seaSpectrum(sea);
-    variance = 0; slopeVariance = 0;
-    for (const c of cascades) {
-      c.modes = buildCascade({ band: c.band, n, maxIndex: bandIndex, spec, seed, amplitudes });
-      variance += c.modes.variance;
-      const m = c.modes;
-      for (let i = 0; i < m.index.length; i++) slopeVariance += 2 * (m.h0r[i] ** 2 + m.h0i[i] ** 2) * (m.kx[i] ** 2 + m.kz[i] ** 2);
+  function linkNegatives(m) {
+    const lookup = new Map();
+    for (let i = 0; i < m.index.length; i++) lookup.set(m.index[i], i);
+    m.neg = new Int32Array(m.index.length);
+    for (let i = 0; i < m.index.length; i++) {
+      const g = m.index[i], gx = g % n, gz = (g - gx) / n;
+      m.neg[i] = lookup.get(((n - gz) % n) * n + ((n - gx) % n));
     }
-    return spec;
+    m.ar = new Float64Array(m.index.length); m.ai = new Float64Array(m.index.length);
+    m.ar.set(m.h0r); m.ai.set(m.h0i);
   }
 
-  function update(t) {
-    time = t;
+  function measure() {
+    variance = 0; slopeVariance = 0;
+    for (const c of cascades) {
+      const m = c.modes;
+      for (let i = 0; i < m.index.length; i++) {
+        const e = 2 * (m.ar[i] ** 2 + m.ai[i] ** 2);
+        variance += e; slopeVariance += e * (m.kx[i] ** 2 + m.kz[i] ** 2);
+      }
+    }
+  }
+
+  // Replace all cascade modes at once (cpu arrays from buildSeaSet, or built here).
+  function setModes(list, specIn = spec) {
+    cascades.forEach((c, i) => { c.modes = list[i]; c.next = null; linkNegatives(c.modes); });
+    spec = specIn; nextSpec = null; blend = 0;
+    measure();
+  }
+
+  function setSea(sea) {
+    const s = seaSpectrum(sea);
+    setModes(cascades.map((c) => buildCascade({ band: c.band, n, maxIndex: bandIndex, spec: s, seed, amplitudes, keepZero: true, repeatPeriod })), s);
+    return s;
+  }
+
+  // Start blending mode amplitudes toward a new sea; phases are shared so the
+  // surface changes continuously. Call setBlend(0..1); 1 commits.
+  function blendTo(list, specIn) {
+    cascades.forEach((c, i) => {
+      if (list[i].index.length !== c.modes.index.length) throw Error("Sea sets must share band geometry");
+      c.next = list[i];
+    });
+    nextSpec = specIn; blend = 0;
+  }
+  function setBlend(a) {
+    blend = Math.min(1, Math.max(0, a));
+    for (const c of cascades) {
+      const m = c.modes, nx = c.next;
+      if (!nx) continue;
+      for (let i = 0; i < m.index.length; i++) {
+        m.ar[i] = m.h0r[i] + (nx.h0r[i] - m.h0r[i]) * blend;
+        m.ai[i] = m.h0i[i] + (nx.h0i[i] - m.h0i[i]) * blend;
+      }
+    }
+    if (blend >= 1 && nextSpec) setModes(cascades.map((c) => c.next), nextSpec);
+    else measure();
+  }
+
+  function update(tIn) {
+    time = tIn;
+    const t = repeatPeriod > 0 ? ((tIn % repeatPeriod) + repeatPeriod) % repeatPeriod : tIn;
     for (const c of cascades) {
       const m = c.modes;
       if (!m) continue;
       for (const w of work) w.fill(0);
       const [r0, i0, r1, i1, r2, i2, r3, i3, r4, i4, r5, i5] = work;
       const N = m.index.length;
-      // Locate -k for each mode (band is symmetric, so it is always present).
-      if (!m.neg) {
-        const lookup = new Map();
-        for (let i = 0; i < N; i++) lookup.set(m.index[i], i);
-        m.neg = new Int32Array(N);
-        for (let i = 0; i < N; i++) {
-          const g = m.index[i], gx = g % n, gz = (g - gx) / n;
-          m.neg[i] = lookup.get(((n - gz) % n) * n + ((n - gx) % n));
-        }
-      }
+      const ar = m.ar, ai = m.ai;
       for (let i = 0; i < N; i++) {
         const j = m.neg[i], g = m.index[i];
         const w = m.omega[i], c0 = Math.cos(w * t), s0 = Math.sin(w * t);
         // P = h0(k) e^{-iwt}, Q = conj(h0(-k)) e^{+iwt}
-        const pr = m.h0r[i] * c0 + m.h0i[i] * s0, pi = m.h0i[i] * c0 - m.h0r[i] * s0;
-        const qr = m.h0r[j] * c0 + m.h0i[j] * s0, qi = m.h0r[j] * s0 - m.h0i[j] * c0;
+        const pr = ar[i] * c0 + ai[i] * s0, pi = ai[i] * c0 - ar[i] * s0;
+        const qr = ar[j] * c0 + ai[j] * s0, qi = ar[j] * s0 - ai[j] * c0;
         const hr = pr + qr, hi = pi + qi;                 // h~(k,t)
         const tr = w * (pi - qi), ti = w * (qr - pr);     // d/dt h~
         const kx = m.kx[i], kz = m.kz[i], k = Math.hypot(kx, kz);
@@ -180,7 +219,9 @@ export function createOceanField({ lengths = CASCADE_LENGTHS, n = 64, bandIndex 
   }
 
   return {
-    setSea, update, sample, rebase, chopLimit,
+    setSea, setModes, blendTo, setBlend, update, sample, rebase, chopLimit,
+    get blend() { return blend; },
+    repeatPeriod,
     setChop(value) { chop = Math.max(0, value); },
     get chop() { return chop; },
     get time() { return time; },

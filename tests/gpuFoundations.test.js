@@ -33,7 +33,7 @@ test("ocean mode resolution honours request, availability and capability", () =>
   assert.equal(resolveOceanMode("auto", good, true).mode, "fft");
   assert.equal(resolveOceanMode("fft", bad, true).mode, "legacy");
   assert.equal(resolveOceanMode("fft", good, false).mode, "legacy");
-  assert.equal(FFT_OCEAN_AVAILABLE, false, "FFT ocean is not shipped before Phase 2");
+  assert.equal(FFT_OCEAN_AVAILABLE, true, "FFT ocean ships in Phase 2");
 });
 
 test("run options parse seed, scenario, frames and ocean safely", () => {

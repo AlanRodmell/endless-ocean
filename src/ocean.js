@@ -2,6 +2,15 @@ import * as THREE from "three";
 import {createSpectralBand} from "./spectral.js";
 import {groupAmplitudes,surfaceStatistics,blendStormSpectrum,stormChopBudget} from "./waveSpectrum.js";
 import {makeLabWaves} from "./waveLab.js";
+import {createOceanField} from "./oceanField.js";
+import {createOceanGpu} from "./oceanGpu.js";
+import {buildSeaSet,CASCADE_LENGTHS,REPEAT_PERIOD} from "./oceanSpectrum.js";
+
+const FFT_SEED = 7;
+const FFT_SIZE = 256;
+const SEA_BLEND_SECONDS = 1.2;
+// Camera-distance fade per cascade (visual only; avoids distant aliasing).
+const CASCADE_FADE = [[1e6, 2e6], [2500, 5000], [900, 1800], [220, 520]];
 
 // ---- Shared Gerstner wave spectrum ----
 export const WIND_ANGLE = 0.5;
@@ -154,9 +163,90 @@ export function createOceanSystem() {
   // legacy spectrum shape instead of the storm blend.
   let legacyPeaks=null;const appliedPeaks=[1,1];
   function setLegacyPeaks(windL,swellL){legacyPeaks=windL>0&&swellL>0?[windL,swellL]:null;if(!legacyPeaks){appliedPeaks[0]=appliedPeaks[1]=1;lastStormMix=-1;}}
+
+  // ---- FFT ocean: GPU cascades for rendering + matching CPU field for physics ----
+  let requestedMode="legacy",effectiveMode="legacy",field=null,gpu=null,fftTime=0,glRenderer=null;
+  const seaSync={worker:null,pending:null,target:null,building:false,sinceBuild:1,blend:1,nextId:1,error:null};
+  function applyMode(){
+    const next=requestedMode==="fft"&&gpu&&!labModes?"fft":"legacy";
+    if(next===effectiveMode)return;
+    effectiveMode=next;
+    if(next==="fft")waterMat.defines.OCEAN_FFT="";else delete waterMat.defines.OCEAN_FFT;
+    waterMat.needsUpdate=true;
+  }
+  function setMode(mode){requestedMode=mode==="fft"?"fft":"legacy";applyMode();return effectiveMode;}
+  function seaDiffers(a,b){
+    if(!b)return true;
+    const rel=(x,y,floor)=>Math.abs(x-y)>Math.max(floor,0.01*Math.max(Math.abs(x),Math.abs(y)));
+    const ang=(x,y)=>Math.abs(Math.atan2(Math.sin(x-y),Math.cos(x-y)))>0.01;
+    return rel(a.u10,b.u10,0.05)||rel(a.fetchKm,b.fetchKm,1)||rel(a.swellHs,b.swellHs,0.02)||rel(a.swellTp,b.swellTp,0.05)||ang(a.windDir,b.windDir)||ang(a.swellDir,b.swellDir);
+  }
+  function onSeaBuilt(data){
+    seaSync.building=false;
+    if(data.error){seaSync.error=data.error;return;}
+    field.blendTo(data.set.cpu,data.set.spec);gpu.blendTo(data.set.gpu);seaSync.blend=0;
+  }
+  function requestSeaBuild(sea){
+    seaSync.building=true;seaSync.sinceBuild=0;seaSync.target={...sea};
+    const args={sea:seaSync.target,seed:FFT_SEED,gpuSize:FFT_SIZE};
+    if(seaSync.worker){seaSync.worker.postMessage({id:seaSync.nextId++,args});return;}
+    try{onSeaBuilt({set:buildSeaSet(args)});}catch(e){onSeaBuilt({error:String(e?.message||e)});}
+  }
+  // Creates the GPU pipeline and the physics field. Returns false if unavailable.
+  function attachRenderer(renderer,caps,sea,anisotropy=4){
+    try{
+      glRenderer=renderer;
+      field=createOceanField({seed:FFT_SEED});
+      gpu=createOceanGpu(renderer,{lengths:CASCADE_LENGTHS,size:FFT_SIZE,floatLinear:caps.floatLinear,anisotropy});
+      const set=buildSeaSet({sea,seed:FFT_SEED,gpuSize:FFT_SIZE});
+      field.setModes(set.cpu,set.spec);gpu.setSet(set.gpu);seaSync.target={...sea};
+      const disp=gpu.displacementTextures(),deriv=gpu.derivativeTextures();
+      for(let i=0;i<4;i++){uniforms["uDisp"+i].value=disp[i];uniforms["uDeriv"+i].value=deriv[i];}
+      try{
+        seaSync.worker=new Worker(new URL("./seaWorker.js",import.meta.url),{type:"module"});
+        seaSync.worker.onmessage=(e)=>onSeaBuilt(e.data);
+        seaSync.worker.onerror=()=>{seaSync.worker=null;seaSync.building=false;};
+      }catch{seaSync.worker=null;}
+      return true;
+    }catch(e){
+      console.warn("FFT ocean unavailable:",e);
+      gpu?.dispose();gpu=null;field=null;return false;
+    }
+  }
+  function setSea(sea,immediate=false){
+    seaSync.pending=sea;
+    if(immediate&&gpu){const set=buildSeaSet({sea,seed:FFT_SEED,gpuSize:FFT_SIZE});field.setModes(set.cpu,set.spec);gpu.setSet(set.gpu);seaSync.target={...sea};seaSync.blend=1;}
+  }
+  function updateFft(dtWave){
+    if(!gpu)return;
+    seaSync.sinceBuild+=dtWave;
+    if(seaSync.pending&&!seaSync.building&&seaSync.blend>=1&&seaSync.sinceBuild>=0.5&&seaDiffers(seaSync.pending,seaSync.target))requestSeaBuild(seaSync.pending);
+    if(seaSync.blend<1){seaSync.blend=Math.min(1,seaSync.blend+dtWave/SEA_BLEND_SECONDS);field.setBlend(seaSync.blend);gpu.setBlend(seaSync.blend);}
+    if(effectiveMode!=="fft")return;
+    fftTime=(fftTime+dtWave)%REPEAT_PERIOD;
+    field.setChop(uniforms.uChop.value);uniforms.uFftChop.value=uniforms.uChop.value;
+    field.update(fftTime);
+    gpu.update(fftTime);
+    field.cascades.forEach((c,i)=>uniforms.uCascade.value[i].set(1/c.L,c.offX/c.L+0.5/FFT_SIZE,c.offZ/c.L+0.5/FFT_SIZE,FFT_SIZE/c.L));
+  }
+  // Compares GPU cascade heights with the CPU field at shared grid nodes.
+  function debugAgreement(){
+    if(!gpu||effectiveMode!=="fft")return null;
+    const n=FFT_SIZE,cpuN=field.n,step=n/cpuN,result=[];
+    field.cascades.forEach((c,ci)=>{
+      const buf=gpu.readHeights(ci,0,0,n,n);if(!buf){result.push(null);return;}
+      let maxErr=0,sumSq=0,count=0;
+      for(let j=0;j<cpuN;j++)for(let i=0;i<cpuN;i++){
+        const gpuH=buf[((j*step)*n+i*step)*4+2],cpuH=c.fields[(j*cpuN+i)*11];
+        const e=gpuH-cpuH;maxErr=Math.max(maxErr,Math.abs(e));sumSq+=e*e;count++;
+      }
+      result.push({L:c.L,maxErr,rms:Math.sqrt(sumSq/count)});
+    });
+    return {cascades:result,hs:field.hs,time:fftTime};
+  }
   let labModes=null,labOriginX=0,labOriginZ=0;
   const savedWaves=waves.map(w=>({...w}));
-  function setLab(config,x=0,z=0){labModes=config?makeLabWaves(config):null;lastStormMix=-1;appliedPeaks[0]=appliedPeaks[1]=1;labOriginX=x;labOriginZ=z;uniforms.uLab.value=labModes?1:0;for(let i=0;i<WAVE_COUNT;i++){const w=waves[i],l=labModes?.[i];if(labModes){const v=l||{L:60,k:Math.PI/30,omega:0,amp:0,dx:1,dz:0,phase:0,Q:0};Object.assign(w,{L:v.L,k:v.k,omega:v.omega,baseAmp:v.amp,baseDx:v.dx,baseDz:v.dz,dx:v.dx,dz:v.dz,amp:v.amp,phase:v.phase+v.k*(v.dx*x+v.dz*z)});uLabQ[i]=v.Q;}else{Object.assign(w,savedWaves[i]);w.phase+=w.k*(w.dx*x+w.dz*z);uLabQ[i]=0;}uW[i].set(w.baseDx,w.baseDz,w.k,w.baseAmp);uPhase[i]=w.phase;}for(const fp of uniforms.uFoamPatches.value)fp.w=0;return labModes;}
+  function setLab(config,x=0,z=0){labModes=config?makeLabWaves(config):null;lastStormMix=-1;appliedPeaks[0]=appliedPeaks[1]=1;labOriginX=x;labOriginZ=z;uniforms.uLab.value=labModes?1:0;for(let i=0;i<WAVE_COUNT;i++){const w=waves[i],l=labModes?.[i];if(labModes){const v=l||{L:60,k:Math.PI/30,omega:0,amp:0,dx:1,dz:0,phase:0,Q:0};Object.assign(w,{L:v.L,k:v.k,omega:v.omega,baseAmp:v.amp,baseDx:v.dx,baseDz:v.dz,dx:v.dx,dz:v.dz,amp:v.amp,phase:v.phase+v.k*(v.dx*x+v.dz*z)});uLabQ[i]=v.Q;}else{Object.assign(w,savedWaves[i]);w.phase+=w.k*(w.dx*x+w.dz*z);uLabQ[i]=0;}uW[i].set(w.baseDx,w.baseDz,w.k,w.baseAmp);uPhase[i]=w.phase;}for(const fp of uniforms.uFoamPatches.value)fp.w=0;applyMode();return labModes;}
   const detailBand=createSpectralBand({n:64,length:64,peak:16,minL:5,maxL:28,heading:0.5,seed:121,gamma:2});
   const makeTexture=(b,field)=>{const t=new THREE.DataTexture(b[field],b.n,b.n,THREE.RGBAFormat,THREE.FloatType);t.minFilter=t.magFilter=THREE.NearestFilter;t.generateMipmaps=false;t.needsUpdate=true;return t;};
   const detailTexture=makeTexture(detailBand,'data');
@@ -202,6 +292,13 @@ export function createOceanSystem() {
     uWind: { value: new THREE.Vector2(Math.cos(WIND_ANGLE), Math.sin(WIND_ANGLE)) },
     uLampPos: { value: new THREE.Vector3() },
     uLampCol: { value: new THREE.Vector3() },
+    // FFT ocean cascades
+    uDisp0:{value:null},uDisp1:{value:null},uDisp2:{value:null},uDisp3:{value:null},
+    uDeriv0:{value:null},uDeriv1:{value:null},uDeriv2:{value:null},uDeriv3:{value:null},
+    uCascade:{value:CASCADE_LENGTHS.map(L=>new THREE.Vector4(1/L,0.5/FFT_SIZE,0.5/FFT_SIZE,FFT_SIZE/L))},
+    uCascadeFade:{value:CASCADE_FADE.map(([a,b])=>new THREE.Vector2(a,b))},
+    uFftChop:{value:1},
+    uGrid:{value:new THREE.Vector3(700,0.16,280)},
   };
 
   // ---- Ocean ShaderMaterial (uses Three.js built-in tone mapping + colorspace) ----
@@ -229,6 +326,24 @@ vec4 spectralSample(sampler2D tex,vec2 p,float L){
   return mix(mix(texture2D(tex,a),texture2D(tex,b),f.x),mix(texture2D(tex,c),texture2D(tex,d),f.x),f.y);
 }
 uniform vec4 uBoat, uBoatHull;
+#ifdef OCEAN_FFT
+uniform sampler2D uDisp0, uDisp1, uDisp2, uDisp3, uDeriv0, uDeriv1, uDeriv2, uDeriv3;
+uniform vec4 uCascade[4];     // (1/L, u offset, v offset, texels per metre)
+uniform vec2 uCascadeFade[4]; // camera-distance fade (start, end)
+uniform float uFftChop;
+uniform vec3 uGrid;           // (radius, centre fraction, segments) of the radial grid
+float gridSpacing(float a) {
+  return 2.0 * uGrid.x / uGrid.z * sqrt(uGrid.y * uGrid.y + 4.0 * (1.0 - uGrid.y) * min(a, uGrid.x) / uGrid.x);
+}
+// Mip level filters waves shorter than about two vertex spacings.
+#define CASCADE(I, DISP, DERIV) { \
+  vec2 uv = p.xz * uCascade[I].x + uCascade[I].yz; \
+  float lod = log2(max(spacing * uCascade[I].w, 1.0)); \
+  float fade = 1.0 - smoothstep(uCascadeFade[I].x, uCascadeFade[I].y, camDist); \
+  vec4 d = textureLod(DISP, uv, lod) * fade; \
+  der += textureLod(DERIV, uv, lod) * fade; \
+  disp += vec3(d.x, d.z, d.y); dxz += d.w; }
+#endif
 
 varying vec3 vN;
 varying vec3 vWorld;
@@ -250,6 +365,20 @@ void main() {
   float trailJ = 0.0;
   float dist = length(p.xz - uFocus);
 
+#ifdef OCEAN_FFT
+  float spacing = max(gridSpacing(abs(position.x)), gridSpacing(abs(position.z)));
+  float camDist = length(p.xz - cameraPosition.xz);
+  vec3 disp = vec3(0.0); vec4 der = vec4(0.0); float dxz = 0.0;
+  CASCADE(0, uDisp0, uDeriv0)
+  CASCADE(1, uDisp1, uDeriv1)
+  CASCADE(2, uDisp2, uDeriv2)
+  CASCADE(3, uDisp3, uDeriv3)
+  o = vec3(uFftChop * disp.x, disp.y, uFftChop * disp.z);
+  tx = vec3(1.0 + uFftChop * der.z, der.x, uFftChop * dxz);
+  tz = vec3(uFftChop * dxz, der.y, 1.0 + uFftChop * der.w);
+  J = 1.0 - (tx.x * tz.z - tx.z * tz.x);
+  trailJ = J * 0.82;
+#else
   for (int i = 0; i < ${WAVE_COUNT}; i++) {
     vec4 w = uW[i];
     vec2 d = vec2(uRot.x * w.x - uRot.y * w.y, uRot.y * w.x + uRot.x * w.y);
@@ -269,6 +398,7 @@ void main() {
   }
 
   if(uHybrid>0.5){vec4 micro=spectralSample(uSpecC,p.xz+uShortOffset,64.0);tx.y+=micro.z;tz.y+=micro.w;}
+#endif
   vec3 wp = p + o;
 
   // Hull displacement pocket: smoothly depress ocean vertices inside the hull planform
@@ -695,13 +825,13 @@ void main() {
     const geo=new THREE.PlaneGeometry(2,2,seg,seg).rotateX(-Math.PI/2);
     const pa=geo.attributes.position;
     for(let i=0;i<pa.count;i++){const u=pa.getX(i),v=pa.getZ(i);pa.setX(i,R*(center*u+(1-center)*u*Math.abs(u)));pa.setZ(i,R*(center*v+(1-center)*v*Math.abs(v)));}
-    const item={geo,snap:2*center*R/seg};geometries.set(quality,item);return item;
+    const item={geo,snap:2*center*R/seg,center,seg};geometries.set(quality,item);return item;
   }
-  const initial=geometryFor("medium");GRID_SNAP=initial.snap;
+  const initial=geometryFor("medium");GRID_SNAP=initial.snap;uniforms.uGrid.value.set(R,initial.center,initial.seg);
   const mesh=new THREE.Mesh(initial.geo,waterMat);
   mesh.frustumCulled=false;mesh.renderOrder=2;
   let quality="medium";
-  function setQuality(next){if(!["low","medium","high"].includes(next))return;uniforms.uOpticsQuality.value=next==="low"?0:next==="high"?2:1;if(next===quality)return;const item=geometryFor(next);mesh.geometry=item.geo;GRID_SNAP=item.snap;quality=next;if(next==="low")for(const fp of uniforms.uFoamPatches.value)fp.w=0;}
+  function setQuality(next){if(!["low","medium","high"].includes(next))return;uniforms.uOpticsQuality.value=next==="low"?0:next==="high"?2:1;if(next===quality)return;const item=geometryFor(next);mesh.geometry=item.geo;GRID_SNAP=item.snap;uniforms.uGrid.value.set(R,item.center,item.seg);quality=next;if(next==="low")for(const fp of uniforms.uFoamPatches.value)fp.w=0;}
   let foamClock=0,foamCursor=0,foamSeed=123456;
   const foamRandom=()=>{foamSeed=(Math.imul(1664525,foamSeed)+1013904223)>>>0;return foamSeed/4294967296;};
   const foamSample={h:0,nx:0,ny:1,nz:0,vx:0,vy:0,vz:0,compression:0};
@@ -812,6 +942,7 @@ void main() {
 
     if(!labModes&&stormMix>0){const qs=stormChopBudget(waves,stormChop);for(let i=0;i<WAVE_COUNT;i++)uStormQ[i]=qs[i];}
     spectralTime+=dtWave;
+    updateFft(dtWave);
     if(hybridEnabled){detailBand.update(spectralTime,labModes?Math.min(.25,labModes[0].amp*.08):Math.min(0.65,amp*0.16));detailTexture.needsUpdate=true;}
     for(const f of uniforms.uHullFoam.value){if(f.w<=0)continue;const water=sampleWaveField(f.x,f.y,foamSample,2);f.x+=(water.vx+uniforms.uWind.value.x*.08)*dtWave;f.y+=(water.vz+uniforms.uWind.value.y*.08)*dtWave;f.z+=dtWave*.32;f.w=Math.max(0,f.w-dtWave*.14);}
     // Near-field foam parcels persist after formation and follow local flow.
@@ -831,6 +962,7 @@ void main() {
 
   // Shift wave phases when rebasing the floating origin by (dx, dz) so waves don't jump
   function rebaseOrigin(dx, dz) {
+    field?.rebase(dx, dz);
     uniforms.uOrigin.value.x += dx;
     uniforms.uOrigin.value.y += dz;
     const mod=(v,L)=>((v%L)+L)%L;shortOffset.set(mod(shortOffset.x+dx,64),mod(shortOffset.y+dz,64));
@@ -863,6 +995,10 @@ void main() {
   const _out = { h: 0, nx: 0, ny: 1, nz: 0, vx: 0, vy: 0, vz: 0 };
 
   function sampleWaveField(x, z, out = _out, iterations = 3) {
+    return effectiveMode === "fft" ? field.sample(x, z, out, iterations) : sampleLegacy(x, z, out, iterations);
+  }
+
+  function sampleLegacy(x, z, out = _out, iterations = 3) {
     const ch = uniforms.uChop.value;
     const fx = uniforms.uFocus.value.x;
     const fz = uniforms.uFocus.value.y;
@@ -923,10 +1059,11 @@ void main() {
   }
 
   function limitChop(requested,windHs,swellHs){
+    if(effectiveMode==="fft")return Math.max(0,Math.min(1,requested))*field.chopLimit();
     let steep=0;for(const w of waves)steep+=w.k*w.baseAmp*(w.isBig?swellHs:windHs);
     return Math.min(requested,0.78/Math.max(steep,0.001));
   }
-  function resetWavePhases(x,z){if(labModes){for(let i=0;i<WAVE_COUNT;i++){const w=waves[i];w.phase=(labModes[i]?.phase||0)+w.k*(w.dx*x+w.dz*z);uPhase[i]=w.phase;}spectralTime=0;shortOffset.set(-x,-z);return;}for(let i=0;i<WAVE_COUNT;i++){const w=waves[i];w.phase=((i*2.399963229728653+0.7+w.k*(w.dx*x+w.dz*z))%TWO_PI+TWO_PI)%TWO_PI;uPhase[i]=w.phase;}spectralTime=0;shortOffset.set(-x,-z);}
+  function resetWavePhases(x,z){fftTime=0;if(labModes){for(let i=0;i<WAVE_COUNT;i++){const w=waves[i];w.phase=(labModes[i]?.phase||0)+w.k*(w.dx*x+w.dz*z);uPhase[i]=w.phase;}spectralTime=0;shortOffset.set(-x,-z);return;}for(let i=0;i<WAVE_COUNT;i++){const w=waves[i];w.phase=((i*2.399963229728653+0.7+w.k*(w.dx*x+w.dz*z))%TWO_PI+TWO_PI)%TWO_PI;uPhase[i]=w.phase;}spectralTime=0;shortOffset.set(-x,-z);}
   const diagnosticHeights=new Float64Array(256);
   function measureSea(x,z){for(let i=0;i<256;i++){const a=i*2.399963229728653,r=18+Math.sqrt((i+.5)/256)*380;diagnosticHeights[i]=sampleWaveField(x+Math.cos(a)*r,z+Math.sin(a)*r,_out,3).h;}return surfaceStatistics(diagnosticHeights);}
   function getWaveHeight(x, z) {
@@ -950,6 +1087,13 @@ void main() {
     setLab,
     setStormMix,
     setLegacyPeaks,
+    setMode,
+    attachRenderer,
+    setSea,
+    debugAgreement,
+    get mode() { return effectiveMode; },
+    get fftReady() { return !!gpu; },
+    get seaBlend() { return seaSync.blend; },
     limitChop,
     setQuality,
     setWaveModel,

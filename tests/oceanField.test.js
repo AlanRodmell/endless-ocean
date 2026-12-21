@@ -226,7 +226,7 @@ test("CPU field update is fast enough for per-frame physics", () => {
   const t0 = performance.now();
   for (let i = 0; i < 30; i++) field.update(i / 60);
   const ms = (performance.now() - t0) / 30;
-  assert.ok(ms < 12, `update ${ms.toFixed(2)} ms`);
+  assert.ok(ms < 25, `update ${ms.toFixed(2)} ms`); // ~2 ms on an idle desktop; loose bound for shared CI runners
 });
 
 test("Beaufort scale readout", () => {

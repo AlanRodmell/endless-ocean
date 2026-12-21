@@ -162,8 +162,12 @@ export function modeRandom(seed, cascade, mx, mz) {
 // Builds starting amplitudes h0 for one cascade.
 //   n: grid size (power of two); maxIndex: only |mx|,|mz| <= maxIndex are filled.
 //   amplitudes: "exact" (deterministic variance, random phase) or "rayleigh".
+//   keepZero: keep in-band modes with zero energy so mode lists depend only on
+//             band geometry (lets successive sea states be blended mode by mode).
+//   repeatPeriod: quantise omega to multiples of 2*pi/T so time can wrap at T
+//             without discontinuity (keeps GPU float32 phases precise).
 // Returns sparse mode arrays plus total variance of the included modes.
-export function buildCascade({ band, n, maxIndex = n / 2 - 1, spec, seed = 1, amplitudes = "exact", supersample = 4 }) {
+export function buildCascade({ band, n, maxIndex = n / 2 - 1, spec, seed = 1, amplitudes = "exact", supersample = 4, keepZero = false, repeatPeriod = 0 }) {
   const { L, kMin, kMax } = band;
   const dk = TAU / L;
   const lim = Math.min(maxIndex, n / 2 - 1);
@@ -173,6 +177,8 @@ export function buildCascade({ band, n, maxIndex = n / 2 - 1, spec, seed = 1, am
   for (let mz = -lim; mz <= lim; mz++) {
     for (let mx = -lim; mx <= lim; mx++) {
       if (mx === 0 && mz === 0) continue;
+      const kc = Math.hypot(mx * dk, mz * dk);
+      if (keepZero && !cellTouchesBand(mx, mz, dk, kMin, kMax)) continue;
       let v = 0;
       if (Math.max(Math.abs(mx), Math.abs(mz)) <= ssLimit) {
         // Cell-integrated variance: keeps narrow spectral peaks and band edges energy-exact.
@@ -186,7 +192,8 @@ export function buildCascade({ band, n, maxIndex = n / 2 - 1, spec, seed = 1, am
         const kx = mx * dk, kz = mz * dk, k = Math.hypot(kx, kz);
         if (k >= kMin && k < kMax) v = spectrumDensity(spec, kx, kz) * dk * dk;
       }
-      if (!(v > 0)) continue;
+      if (!(v > 0) && !keepZero) continue;
+      if (!(v > 0)) v = 0;
       const [u1, u2] = modeRandom(seed, band.index, mx, mz);
       let re, im;
       if (amplitudes === "rayleigh") {
@@ -199,7 +206,7 @@ export function buildCascade({ band, n, maxIndex = n / 2 - 1, spec, seed = 1, am
       idx.push(((mz + n) % n) * n + ((mx + n) % n));
       kxs.push(mx * dk); kzs.push(mz * dk);
       h0r.push(re); h0i.push(im);
-      om.push(Math.sqrt(G * Math.hypot(mx * dk, mz * dk)));
+      om.push(quantizeOmega(Math.sqrt(G * kc), repeatPeriod));
       variance += v;
     }
   }
@@ -211,6 +218,45 @@ export function buildCascade({ band, n, maxIndex = n / 2 - 1, spec, seed = 1, am
     omega: Float64Array.from(om),
     variance,
   };
+}
+
+export function quantizeOmega(omega, repeatPeriod) {
+  if (!(repeatPeriod > 0)) return omega;
+  const w0 = TAU / repeatPeriod;
+  return Math.max(1, Math.round(omega / w0)) * w0;
+}
+
+// True when any part of grid cell (mx, mz) can fall inside [kMin, kMax).
+function cellTouchesBand(mx, mz, dk, kMin, kMax) {
+  const nearX = Math.max(0, Math.abs(mx) - 0.5), nearZ = Math.max(0, Math.abs(mz) - 0.5);
+  const kNear = Math.hypot(nearX, nearZ) * dk, kFar = Math.hypot(Math.abs(mx) + 0.5, Math.abs(mz) + 0.5) * dk;
+  return kFar >= kMin && kNear < kMax;
+}
+
+// Default time-repeat period (s) shared by CPU and GPU.
+export const REPEAT_PERIOD = 1000;
+
+// One complete sea state for both consumers.
+//   cpu: per-cascade sparse modes (|m| <= bandIndex, keepZero) for oceanField
+//   gpu: per-cascade dense RGBA texture data (h0(k).re, h0(k).im, h0(-k).re, h0(-k).im)
+//        and omega, on a gpuSize^2 grid in FFT storage order.
+export function buildSeaSet({ sea, lengths = CASCADE_LENGTHS, bandIndex = BAND_INDEX, gpuSize = 256, seed = 1, repeatPeriod = REPEAT_PERIOD, amplitudes = "exact", gpu = true }) {
+  const spec = seaSpectrum(sea);
+  const bands = cascadeBands(lengths, bandIndex);
+  const cpu = bands.map((band) => buildCascade({ band, n: 64, maxIndex: bandIndex, spec, seed, amplitudes, keepZero: true, repeatPeriod }));
+  const gpuData = !gpu ? null : bands.map((band) => {
+    const n = gpuSize, m = buildCascade({ band, n, spec, seed, amplitudes, repeatPeriod });
+    const h0 = new Float32Array(n * n * 4), omega = new Float32Array(n * n), dk = TAU / band.L;
+    for (let i = 0; i < m.index.length; i++) { const g = m.index[i]; h0[g * 4] = m.h0r[i]; h0[g * 4 + 1] = m.h0i[i]; }
+    for (let g = 0; g < n * n; g++) {
+      const gx = g % n, gz = (g - gx) / n, neg = ((n - gz) % n) * n + ((n - gx) % n);
+      h0[g * 4 + 2] = h0[neg * 4]; h0[g * 4 + 3] = h0[neg * 4 + 1];
+      const mx = gx < n / 2 ? gx : gx - n, mz = gz < n / 2 ? gz : gz - n;
+      omega[g] = g === 0 ? 0 : quantizeOmega(Math.sqrt(G * Math.hypot(mx * dk, mz * dk)), repeatPeriod);
+    }
+    return { n, h0, omega, variance: m.variance };
+  });
+  return { spec, cpu, gpu: gpuData, lengths: [...lengths], bandIndex, seed, repeatPeriod };
 }
 
 // ---- Readouts --------------------------------------------------------------

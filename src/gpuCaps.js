@@ -1,7 +1,7 @@
 // GPU capability detection for the FFT ocean and the ocean-mode decision.
 
-// Flipped to true when the GPU FFT ocean ships (plan Phase 2).
-export const FFT_OCEAN_AVAILABLE = false;
+// GPU FFT ocean is available (plan Phase 2).
+export const FFT_OCEAN_AVAILABLE = true;
 
 // Minimums for the FFT ocean: float render targets for the FFT passes,
 // vertex texture fetch for displacement, and MRT for packed cascade outputs.

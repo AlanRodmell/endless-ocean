@@ -178,12 +178,20 @@ function applyQuality(level){
   renderer.shadowMap.enabled=level!=="low";
   resize();
 }
-$("waveModel").onchange=e=>ocean.setWaveModel(e.target.value);
-ocean.setWaveModel($("waveModel").value);
+function applyWaveModel(){
+  const select=$("waveModel");
+  if(select.value==="fft"&&!ocean.fftReady)select.value="hybrid";
+  ocean.setMode(select.value==="fft"?"fft":"legacy");
+  ocean.setWaveModel(select.value==="gerstner"?"gerstner":"hybrid");
+  $("swellDir").disabled=ocean.mode!=="fft";
+  $("swellDir").title=ocean.mode==="fft"?"Direction the swell travels towards":"Available with the physical FFT ocean";
+}
+$("waveModel").onchange=applyWaveModel;
 $("wetness").oninput=e=>ocean.uniforms.uWetness.value=+e.target.value;
 $("microDetail").oninput=e=>ocean.uniforms.uMicroDetail.value=+e.target.value;
 $("foamDetail").oninput=e=>ocean.uniforms.uFoamDetail.value=+e.target.value;
-$("windHeading").oninput=e=>{const a=+e.target.value*Math.PI/180;ocean.uniforms.uWind.value.set(Math.cos(a),Math.sin(a));};
+let headingRad=+$("windHeading").value*Math.PI/180;
+$("windHeading").oninput=e=>{const a=+e.target.value*Math.PI/180;headingRad=a;ocean.uniforms.uWind.value.set(Math.cos(a),Math.sin(a));};
 $("quality").onchange=e=>{qualityMode=e.target.value;slowWindows=fastWindows=0;applyQuality(qualityMode==="auto"?"medium":qualityMode);if(qualityMode!=="auto"){pr=maxPR;renderer.setPixelRatio(pr);resize();}};
 
 // ---- Weather & Time-of-Day ----
@@ -309,6 +317,19 @@ window.addEventListener("keydown",e=>{if(e.key==="Escape"&&workshopOpen)setWorks
 let diagnosticClock=0,measuredSea={hs:0,range:0},largestRange=0;
 let seaAmp=baseAmp,seaSwell=baseBig+WEATHER.cloudy[5],seaChop=baseChop,stormSpectrumMix=0;
 
+// ---- Physical FFT ocean (GPU cascades + matching CPU physics field) ----
+let u10Sea=u10Eff;
+const currentSea=()=>({u10:u10Sea,fetchKm,windDir:headingRad,swellHs:Math.max(0,seaSwell),swellTp,swellDir:swellDirDeg*Math.PI/180});
+let fftActive=false;
+if(oceanMode.mode==="fft"){
+  fftActive=ocean.attachRenderer(renderer,oceanCaps,currentSea(),maxAniso);
+  if(!fftActive)oceanStatus.mode={mode:"legacy",reason:"FFT ocean failed to start"};
+}
+$("waveModel").value=fftActive?"fft":"hybrid";
+applyWaveModel();
+oceanStatus.agreement=()=>ocean.debugAgreement();
+const oceanLabel=()=>ocean.mode==="fft"?"Ocean FFT":`Ocean legacy (${oceanStatus.mode.mode==="legacy"?oceanStatus.mode.reason:"selected"})`;
+
 // ---- Resize ----
 function resize() {
   renderer.setSize(window.innerWidth, window.innerHeight, false);
@@ -391,6 +412,8 @@ function frame(now) {
   const targetSwell=steady?baseBig:Math.max(0,baseBig+wxNow[5]);
   seaAmp+=(targetAmp-seaAmp)*(1-Math.exp(-dt*(explicitStorm?.24:.12)));
   seaSwell+=(targetSwell-seaSwell)*(1-Math.exp(-dt*(explicitStorm?.18:.06)));
+  u10Sea+=(u10Eff-u10Sea)*(1-Math.exp(-dt*(explicitStorm?.24:.12)));
+  ocean.setSea(currentSea());
   windPeakL+=(windSea.peakWavelength-windPeakL)*(1-Math.exp(-dt*.12));
   swellPeakL+=(swellWavelength(swellTp)-swellPeakL)*(1-Math.exp(-dt*.06));
   ocean.setLegacyPeaks(windPeakL,swellPeakL);
@@ -417,7 +440,9 @@ function frame(now) {
 
   const waveDt=workshopOpen&&$("workshopPause").checked?0:dt;
   if(workshopOpen)workshopTime+=waveDt;
+  gpuTimer.begin("waves");
   ocean.updateWaves(waveDt, calibration?calX:boat.state.x, calibration?calZ:boat.state.z);
+  gpuTimer.end("waves");
 
   const fwdKey = keys.KeyW || keys.ArrowUp ? 1 : 0;
   const revKey = keys.KeyS || keys.ArrowDown ? 1 : 0;
@@ -517,14 +542,14 @@ function frame(now) {
       if(fastWindows>=8){fastWindows=0;if(pr<maxPR){pr=Math.min(maxPR,pr+0.1);renderer.setPixelRatio(pr);resize();}else if(activeQuality==="low")applyQuality("medium");}
     }
     $("fps").textContent = `${Math.round(1 / avg)} fps · ${activeQuality} · res ${pr.toFixed(2)}×`;
-    $("gpu").textContent = `Ocean ${oceanMode.mode} (${oceanMode.reason}) · ${gpuTimer.summary()}`;
+    $("gpu").textContent = `${oceanLabel()} · ${gpuTimer.summary()}`;
     acc = 0;
     cnt = 0;
   }
 
   // Deterministic capture: hold the final frame on screen for screenshots.
   if (runOptions.frames && oceanStatus.frame >= runOptions.frames) {
-    $("gpu").textContent = `Ocean ${oceanMode.mode} (${oceanMode.reason}) · capture ${runOptions.scenario || "default"} frame ${oceanStatus.frame}`;
+    $("gpu").textContent = `${oceanLabel()} · capture ${runOptions.scenario || "default"} frame ${oceanStatus.frame}`;
     oceanStatus.captureDone = true;
     return;
   }
@@ -550,9 +575,11 @@ function applyScenario(name) {
   seaChop = baseChop * wxNow[4];
   windPeakL = windSea.peakWavelength; swellPeakL = swellWavelength(swellTp);
   ocean.setLegacyPeaks(windPeakL, swellPeakL);
+  u10Sea = u10Eff;
+  ocean.setSea(currentSea(), true);
   envDirtyTimer = 0;
 }
 if (runOptions.scenario) applyScenario(runOptions.scenario);
-$("gpu").textContent = `Ocean ${oceanMode.mode} (${oceanMode.reason})`;
+$("gpu").textContent = oceanLabel();
 
 requestAnimationFrame(frame);
